@@ -10,6 +10,7 @@ const data = {
   geo: json("models/entity/mch/rifle.geo.json")["minecraft:geometry"][0],
   fists: json("models/entity/mch/fists.geo.json")["minecraft:geometry"][0], bomb: json("models/entity/mch/bomb.geo.json")["minecraft:geometry"][0],
   slope: json("models/blocks/mch_slope.geo.json")["minecraft:geometry"][0], hand: json("animations/mch_hand.animation.json").animations,
+  swap: ["RELOAD_SWAP, INSPECT_SWAP = "].map(k => fs.readFileSync(path.join(root, "tools/generate.py"), "utf8").split(k)[1].split("#")[0].match(/[\d.]+/g).map(Number)).map(a => [[a[0], a[1]], [a[2], a[3]]])[0],
   rifle: json("animations/mch_rifle.animation.json").animations, player: json("animations/mch_player.animation.json").animations,
   tex: "data:image/png;base64," + fs.readFileSync(path.join(RP, "textures/entity/mch/rifle.png")).toString("base64"),
 };
@@ -28,7 +29,7 @@ const shots = await page.evaluate(async data => {
   function molang(e, vars, q) {
     if (typeof e === "number") return e;
     const m = { lerp: (a, b, t) => a + (b - a) * t, abs: Math.abs, sin: d => Math.sin(d * rad), min: Math.min, clamp: (x, a, b) => Math.min(b, Math.max(a, x)) };
-    e = e.replace(/c\.owning_entity->v\.mch_is_(\w+)/g, "v.$1");
+    e = e.replace(/c\.owning_entity->q\.property\('mch:(\w+)'\)/g, "v.$1");
     return +new Function("v", "math", "q", `return (${e})`)(vars, m, q);
   }
   function build(bones, anims, vars = {}, q = {}) {
@@ -68,13 +69,14 @@ const shots = await page.evaluate(async data => {
     s.add(new T.AmbientLight(0xffffff, 1.9)); const l = new T.DirectionalLight(0xffffff, 1.8); l.position.set(3, 8, -4); s.add(l);
     r.setSize(w, h); r.render(s, cam); return r.domElement.toDataURL("image/png");
   }
-  const vars = o => ({ hand: 0, px: 0, py: 0, pz: 0, aim: 0, slide: 0, k: 1 - .65 * (o.aim ?? 0), kick_t: 1, draw_t: 1, s: o.hand ? -1 : 1, work_t: 0, reloading: 0, inspecting: 0, ...o });
+  const vars = o => ({ hand: 0, px: 0, py: 0, pz: 0, aim: 0, slide: 0, kick: 0, climb: 0, twist: 0, bob_x: 0, bob_y: 0, k: 1 - .65 * (o.aim ?? 0), draw_t: 1, s: o.hand ? -1 : 1,
+    arc: Math.sin((o.aim ?? 0) * Math.PI), held: +(o.reload_t > data.swap[0][0] && o.reload_t < data.swap[0][1] || o.inspect_t > data.swap[1][0] && o.inspect_t < data.swap[1][1]), ...o });
   const eye = (w, h) => { const c = new T.PerspectiveCamera(70, w / h, .05, 500); c.position.set(0, EYE, 0); c.lookAt(0, EYE, 10); return c; };
-  const fp = v => { const s = [data.rifle["animation.mch.rifle.first_person"], ...(v.kick_t < .1 ? [data.rifle["animation.mch.rifle.fire"]] : []), ...(v.draw_t < .55 ? [data.rifle["animation.mch.rifle.draw"]] : []), ...(v.reloading ? [data.rifle["animation.mch.rifle.reload"]] : []), ...(v.inspecting ? [data.rifle["animation.mch.rifle.inspect"]] : [])]; return shot([build(data.geo.bones, s, vars(v))], eye(960, 540), 960, 540, "#888a99"); };
+  const fp = v => { const s = [data.rifle["animation.mch.rifle.first_person"], ...(v.draw_t < .55 ? [data.rifle["animation.mch.rifle.draw"]] : []), ...(v.reload_t !== undefined ? [data.rifle["animation.mch.rifle.reload"]] : []), ...(v.inspect_t !== undefined ? [data.rifle["animation.mch.rifle.inspect"]] : [])]; return shot([build(data.geo.bones, s, vars(v))], eye(960, 540), 960, 540, "#888a99"); };
   const res = { fp_right: fp({}), fp_left: fp({ hand: 1 }), fp_slide: fp({ slide: 1 }) };
-  Object.assign(res, { ads: fp({ aim: 1 }), ads_left: fp({ aim: 1, hand: 1 }), ads_fire: fp({ aim: 1, kick_t: .02 }), fire_02: fp({ kick_t: .02 }), draw_0: fp({ draw_t: 0 }), draw_2: fp({ draw_t: .2 }) });
-  for (const t of [.15, .4, .6, .75, .88, 1.05, 1.2, 1.4]) res["reload_" + t] = fp({ reloading: 1, work_t: t });
-  for (const t of [.3, .7, 1.1, 1.6, 2.2, 2.8, 3.5, 4.5]) res["inspect_" + t] = fp({ inspecting: 1, work_t: t });
+  Object.assign(res, { ads: fp({ aim: 1 }), ads_left: fp({ aim: 1, hand: 1 }), ads_fire: fp({ aim: 1, kick: 1 }), fire_02: fp({ kick: 1 }), draw_0: fp({ draw_t: 0 }), draw_2: fp({ draw_t: .2 }), aim_3: fp({ aim: .3 }), aim_7: fp({ aim: .7 }) });
+  for (const t of [.15, .3, .55, .78, .95, 1.06, 1.25, 1.4]) res["reload_" + t] = fp({ reload_t: t });
+  for (const t of [.3, .7, 1.1, 1.6, 2.2, 2.8, 3.5, 4.5]) res["inspect_" + t] = fp({ inspect_t: t });
   const only = n => data.geo.bones.map(b => n.includes(b.name) || !b.cubes ? b : { ...b, cubes: [] });
   const still = [{ bones: { tp_gun: { scale: 0 } } }], gunOnly = () => build(only(["fp_gun", "fp_stock", "fp_mag"]), still);
   const grip = data.geo.bones.find(b => b.name === "fp_gun").pivot, c0 = new T.Vector3(-grip[0], grip[1] + 3, grip[2] + 7);

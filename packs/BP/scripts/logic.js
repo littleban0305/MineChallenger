@@ -70,14 +70,18 @@ export function blastPush(bomb, body, cfg) {
 const pad = (v, n) => String(Math.max(0, Math.ceil(v))).slice(-n).padStart(n, "0");
 export const clockText = (seconds) => `${Math.floor(seconds / 60)}:${pad(seconds % 60, 2)}`;
 
-/**
- * 固定寬度的 HUD 資料；欄位順序和寬度（位元組，§ 佔 2）必須和 tools/generate.py 的 FIELDS 相同。
- * 介面引擎會把純數字當成算式，所以文字都帶顏色碼、後面用 | 補滿，圖檔代號都含字母。
- */
+/** 數字：每一位兩個字（顏色 w 白、r 紅，再加數字），空位用 _。圖檔代號都含字母，介面引擎才不會當成算式。 */
+export const digits = (v, n, { left = false, red = false } = {}) => {
+  const s = String(Math.max(0, Math.ceil(v))).slice(-n);
+  return [...(left ? s.padEnd(n, "_") : s.padStart(n, "_"))].map((c) => (red ? "r" : "w") + c).join("");
+};
+/** 固定寬度的 HUD 資料；欄位順序和寬度必須和 tools/generate.py 的 FIELDS 相同。 */
 export function encodeHud(h) {
-  const cap = (v) => Math.min(Math.max(0, Math.ceil(v)), MATCH.maxHealth);
-  const bar = (v) => "x" + pad(cap(v), 3), text = (v, n) => ("§f" + v).padEnd(n - 1, "|"), letter = (i) => "abcd"[i];
-  return "mch:on:" + bar(h.hp) + bar(h.enemyHp) + text(cap(h.hp), 6) + text(cap(h.enemyHp), 6) + text(Math.min(h.score, 9), 4) + text(Math.min(h.enemyScore, 9), 4) +
-    text(clockText(Math.ceil(h.time)), 7) + letter(h.slot) + text(h.mag, 6) + text(h.reserve, 6) + letter(h.avatar) + letter(h.enemyAvatar);
+  const cap = (v) => Math.min(Math.max(0, Math.ceil(v)), MATCH.maxHealth), bar = (v) => "x" + pad(cap(v), 3), letter = (i) => "abcd"[i];
+  const time = Math.max(0, Math.ceil(h.time)), red = time <= 10;
+  const seconds = [...pad(time % 60, 2)].map((c) => digits(+c, 1, { red })).join("");
+  return "mch:on:" + bar(h.hp) + bar(h.enemyHp) + digits(cap(h.hp), 3) + digits(cap(h.hp), 3, { left: true }) + digits(cap(h.enemyHp), 3) +
+    digits(Math.min(h.score, 9), 1) + digits(Math.min(h.enemyScore, 9), 1) + digits(Math.floor(time / 60), 1, { red }) + seconds +
+    letter(h.slot) + digits(h.mag, 2, { red: h.mag <= 4 }) + digits(h.reserve, 3, { red: h.reserve === 0 }) + letter(h.avatar) + letter(h.enemyAvatar);
 }
 export const HUD_OFF = "mch:off";

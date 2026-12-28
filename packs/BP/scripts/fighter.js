@@ -413,7 +413,7 @@ export class Fighter {
     const fov = this.aiming ? Math.max(30, zoomed) : this.slide ? Math.min(110, base + MOVE.slideFov) : own || undefined;
     if (force) delete this.sent.fov;
     this.once("fov", fov ?? "game", () =>
-      this.player.camera.setFov(fov ? { fov, easeOptions: { easeTime: 0.1, easeType: EasingType.Linear } } : undefined));
+      this.player.camera.setFov(fov ? { fov, easeOptions: { easeTime: 0.16, easeType: EasingType.InOutSine } } : undefined));
   }
 
   updateView() {

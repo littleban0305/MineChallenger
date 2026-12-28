@@ -19,39 +19,65 @@
         "third_person": "animation.mch.rifle.third_person",
         "reload": "animation.mch.rifle.reload",
         "inspect": "animation.mch.rifle.inspect",
-        "fire": "animation.mch.rifle.fire",
         "draw": "animation.mch.rifle.draw"
       },
       "scripts": {
         "initialize": [
-          "v.aim = 0.0;",
-          "v.kick_t = 1.0;",
-          "v.shot = 0.0;",
-          "v.k = 1.0;",
+          "v.aim = 0.0; v.aim_v = 0.0;",
+          "v.slide = 0.0; v.slide_v = 0.0;",
+          "v.kick = 0.0; v.kick_v = 0.0;",
+          "v.climb = 0.0; v.climb_v = 0.0;",
+          "v.twist = 0.0; v.twist_v = 0.0;",
+          "v.move = 0.0; v.move_v = 0.0;",
+          "v.px = 0.0; v.px_v = 0.0;",
+          "v.py = 0.0; v.py_v = 0.0;",
+          "v.pz = 0.0; v.pz_v = 0.0;",
+          "v.arc = 0.0;",
+          "v.bob_x = 0.0;",
+          "v.bob_y = 0.0;",
+          "v.side = 0.0;",
+          "v.held = 0.0;",
           "v.draw_t = 0.0;",
           "v.wait = 0.0;",
-          "v.slide = 0.0;",
-          "v.work_t = 0.0;",
-          "v.s = 1.0;",
           "v.hand = 0.0;",
-          "v.px = 0.0;",
-          "v.py = 0.0;",
-          "v.pz = 0.0;"
+          "v.dt = 0.0;",
+          "v.reload_t = 0.0;",
+          "v.reload_on = 0.0;",
+          "v.reload_w = 0.0;",
+          "v.inspect_t = 0.0;",
+          "v.inspect_on = 0.0;",
+          "v.inspect_w = 0.0;",
+          "v.shot = -1.0;",
+          "v.k = 1.0;",
+          "v.s = 1.0;"
         ],
         "pre_animation": [
-          "v.hand = c.owning_entity->v.mch_is_left_hand;",
-          "v.px = c.owning_entity->v.mch_is_pos_x;",
-          "v.py = c.owning_entity->v.mch_is_pos_y;",
-          "v.pz = c.owning_entity->v.mch_is_pos_z;",
-          "v.aim = v.aim + (c.owning_entity->v.mch_is_aiming - v.aim) * math.min(1.0, q.delta_time * 16.0);",
-          "v.slide = v.slide + (c.owning_entity->v.mch_is_sliding - v.slide) * math.min(1.0, q.delta_time * 18.0);",
+          "v.dt = math.min(q.delta_time, 0.05);",
+          "v.hand = c.owning_entity->q.property('mch:left_hand');",
           "v.s = v.hand ? -1.0 : 1.0;",
-          "v.work_t = (c.owning_entity->v.mch_is_reloading || c.owning_entity->v.mch_is_inspecting) ? v.work_t + q.delta_time : 0.0;",
-          "v.kick_t = v.shot == c.owning_entity->v.mch_is_shot ? v.kick_t + q.delta_time : 0.0;",
-          "v.shot = c.owning_entity->v.mch_is_shot;",
+          "v.q_o = 20.000; v.q_x = v.q_o * v.dt; v.q_e = 1.0 / (1.0 + v.q_x + 0.48 * v.q_x * v.q_x + 0.235 * v.q_x * v.q_x * v.q_x); v.q_g = c.owning_entity->q.property('mch:pos_x'); v.q_c = v.px - v.q_g; v.q_m = (v.px_v + v.q_o * v.q_c) * v.dt; v.px_v = (v.px_v - v.q_o * v.q_m) * v.q_e; v.px = v.q_g + (v.q_c + v.q_m) * v.q_e;",
+          "v.q_o = 20.000; v.q_x = v.q_o * v.dt; v.q_e = 1.0 / (1.0 + v.q_x + 0.48 * v.q_x * v.q_x + 0.235 * v.q_x * v.q_x * v.q_x); v.q_g = c.owning_entity->q.property('mch:pos_y'); v.q_c = v.py - v.q_g; v.q_m = (v.py_v + v.q_o * v.q_c) * v.dt; v.py_v = (v.py_v - v.q_o * v.q_m) * v.q_e; v.py = v.q_g + (v.q_c + v.q_m) * v.q_e;",
+          "v.q_o = 20.000; v.q_x = v.q_o * v.dt; v.q_e = 1.0 / (1.0 + v.q_x + 0.48 * v.q_x * v.q_x + 0.235 * v.q_x * v.q_x * v.q_x); v.q_g = c.owning_entity->q.property('mch:pos_z'); v.q_c = v.pz - v.q_g; v.q_m = (v.pz_v + v.q_o * v.q_c) * v.dt; v.pz_v = (v.pz_v - v.q_o * v.q_m) * v.q_e; v.pz = v.q_g + (v.q_c + v.q_m) * v.q_e;",
+          "v.q_o = 26.667; v.q_x = v.q_o * v.dt; v.q_e = 1.0 / (1.0 + v.q_x + 0.48 * v.q_x * v.q_x + 0.235 * v.q_x * v.q_x * v.q_x); v.q_g = c.owning_entity->q.property('mch:aiming'); v.q_c = v.aim - v.q_g; v.q_m = (v.aim_v + v.q_o * v.q_c) * v.dt; v.aim_v = (v.aim_v - v.q_o * v.q_m) * v.q_e; v.aim = v.q_g + (v.q_c + v.q_m) * v.q_e;",
+          "v.q_o = 20.000; v.q_x = v.q_o * v.dt; v.q_e = 1.0 / (1.0 + v.q_x + 0.48 * v.q_x * v.q_x + 0.235 * v.q_x * v.q_x * v.q_x); v.q_g = c.owning_entity->q.property('mch:sliding'); v.q_c = v.slide - v.q_g; v.q_m = (v.slide_v + v.q_o * v.q_c) * v.dt; v.slide_v = (v.slide_v - v.q_o * v.q_m) * v.q_e; v.slide = v.q_g + (v.q_c + v.q_m) * v.q_e;",
+          "v.arc = math.sin(math.clamp(v.aim, 0.0, 1.0) * 180.0);",
           "v.k = 1.0 - v.aim * 0.65;",
-          "v.wait = c.owning_entity->v.mch_is_armed ? 0.0 : v.wait + q.delta_time;",
-          "v.draw_t = c.owning_entity->v.mch_is_armed || v.wait > 0.4 ? v.draw_t + q.delta_time : 0.0;"
+          "v.hit = v.shot >= 0.0 && v.shot != c.owning_entity->q.property('mch:shot') ? 1.0 : 0.0; v.kick_v = v.kick_v + v.hit * 109.0; v.side = v.hit > 0.5 ? math.random(-1.0, 1.0) : v.side; v.shot = c.owning_entity->q.property('mch:shot');",
+          "v.q_o = 40.000; v.q_x = v.q_o * v.dt; v.q_e = 1.0 / (1.0 + v.q_x + 0.48 * v.q_x * v.q_x + 0.235 * v.q_x * v.q_x * v.q_x); v.q_g = 0.0; v.q_c = v.kick - v.q_g; v.q_m = (v.kick_v + v.q_o * v.q_c) * v.dt; v.kick_v = (v.kick_v - v.q_o * v.q_m) * v.q_e; v.kick = v.q_g + (v.q_c + v.q_m) * v.q_e;",
+          "v.q_o = 14.286; v.q_x = v.q_o * v.dt; v.q_e = 1.0 / (1.0 + v.q_x + 0.48 * v.q_x * v.q_x + 0.235 * v.q_x * v.q_x * v.q_x); v.q_g = c.owning_entity->q.property('mch:firing'); v.q_c = v.climb - v.q_g; v.q_m = (v.climb_v + v.q_o * v.q_c) * v.dt; v.climb_v = (v.climb_v - v.q_o * v.q_m) * v.q_e; v.climb = v.q_g + (v.q_c + v.q_m) * v.q_e;",
+          "v.q_o = 33.333; v.q_x = v.q_o * v.dt; v.q_e = 1.0 / (1.0 + v.q_x + 0.48 * v.q_x * v.q_x + 0.235 * v.q_x * v.q_x * v.q_x); v.q_g = c.owning_entity->q.property('mch:firing') ? v.side : 0.0; v.q_c = v.twist - v.q_g; v.q_m = (v.twist_v + v.q_o * v.q_c) * v.dt; v.twist_v = (v.twist_v - v.q_o * v.q_m) * v.q_e; v.twist = v.q_g + (v.q_c + v.q_m) * v.q_e;",
+          "v.q_o = 16.667; v.q_x = v.q_o * v.dt; v.q_e = 1.0 / (1.0 + v.q_x + 0.48 * v.q_x * v.q_x + 0.235 * v.q_x * v.q_x * v.q_x); v.q_g = math.clamp(c.owning_entity->q.modified_move_speed, 0.0, 1.0) * (1.0 - v.slide); v.q_c = v.move - v.q_g; v.q_m = (v.move_v + v.q_o * v.q_c) * v.dt; v.move_v = (v.move_v - v.q_o * v.q_m) * v.q_e; v.move = v.q_g + (v.q_c + v.q_m) * v.q_e;",
+          "v.bob_x = (math.cos(c.owning_entity->q.modified_distance_moved * 38.17) * v.move * 0.28 + math.sin(q.life_time * 50.0) * 0.05) * (1.0 - v.aim * 0.93);",
+          "v.bob_y = (math.sin(c.owning_entity->q.modified_distance_moved * 76.34) * v.move * 0.16 + math.sin(q.life_time * 100.0) * 0.07) * (1.0 - v.aim * 0.93);",
+          "v.reload_t = c.owning_entity->q.property('mch:reloading') && !v.reload_on ? 0.0 : v.reload_t + v.dt;",
+          "v.reload_on = c.owning_entity->q.property('mch:reloading');",
+          "v.reload_w = v.reload_on ? 1.0 : math.max(0.0, v.reload_w - v.dt * 6.0);",
+          "v.inspect_t = c.owning_entity->q.property('mch:inspecting') && !v.inspect_on ? 0.0 : v.inspect_t + v.dt;",
+          "v.inspect_on = c.owning_entity->q.property('mch:inspecting');",
+          "v.inspect_w = v.inspect_on ? 1.0 : math.max(0.0, v.inspect_w - v.dt * 6.0);",
+          "v.held = (v.reload_on && v.reload_t > 0.42 && v.reload_t < 1.1) || (v.inspect_on && !v.reload_on && v.inspect_t > 0.55 && v.inspect_t < 2.72) ? 1.0 : 0.0;",
+          "v.wait = c.owning_entity->q.property('mch:armed') ? 0.0 : v.wait + q.delta_time;",
+          "v.draw_t = c.owning_entity->q.property('mch:armed') || v.wait > 0.4 ? v.draw_t + q.delta_time : 0.0;"
         ],
         "animate": [
           {
@@ -61,16 +87,13 @@
             "third_person": "!c.is_first_person"
           },
           {
-            "fire": "c.is_first_person && v.kick_t < 0.1"
-          },
-          {
             "draw": "c.is_first_person && v.draw_t < 0.55"
           },
           {
-            "reload": "c.is_first_person && c.owning_entity->v.mch_is_reloading"
+            "reload": "c.is_first_person ? v.reload_w : 0.0"
           },
           {
-            "inspect": "c.is_first_person && c.owning_entity->v.mch_is_inspecting && !c.owning_entity->v.mch_is_reloading"
+            "inspect": "c.is_first_person ? v.inspect_w * (1.0 - v.reload_w) : 0.0"
           }
         ]
       },

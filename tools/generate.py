@@ -4,8 +4,8 @@
 Shapes are measured from images/01_R01_01.png and the HUD references of the spec.
 Hand-written files (scripts, player.json) are not touched.
 """
-import json, math, pathlib, shutil
-from PIL import Image, ImageDraw
+import json, math, pathlib, re, shutil
+from PIL import Image, ImageDraw, ImageFilter
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 BP, RP = ROOT / "packs/BP", ROOT / "packs/RP"
@@ -206,19 +206,38 @@ def rifle_geometry():
             "bones": bones}]}))
 
 
-def turn_mix(a, b, f):
-    """Shortest turn between two poses (degrees, x y z): all three axes move as one."""
-    def quat(e):
-        x, y, z = (math.radians(v) / 2 for v in e)
-        cx, sx, cy, sy, cz, sz = math.cos(x), math.sin(x), math.cos(y), math.sin(y), math.cos(z), math.sin(z)
-        return [cx*cy*cz + sx*sy*sz, sx*cy*cz - cx*sy*sz, cx*sy*cz + sx*cy*sz, cx*cy*sz - sx*sy*cz]
-    p, q = quat(a), quat(b)
-    d = sum(i * j for i, j in zip(p, q))
-    if d < 0: q, d = [-i for i in q], -d
-    g = math.acos(min(1, d))
-    u, v = (1 - f, f) if g < 1e-4 else (math.sin((1 - f) * g) / math.sin(g), math.sin(f * g) / math.sin(g))
-    w, x, y, z = (u * i + v * j for i, j in zip(p, q))
-    n = math.sqrt(w*w + x*x + y*y + z*z); w, x, y, z = w/n, x/n, y/n, z/n
+def glide(rows, at):
+    """Smooth pass through key values without stopping at each one and without overshooting: a monotone cubic
+    curve (idea: glide() in the owner's reference models.py). rows are (time, value, value, ...)."""
+    n = next((n for n in range(1, len(rows)) if at <= rows[n][0] + 1e-9), len(rows) - 1)
+    slope = lambda i, k: (rows[i + 1][k] - rows[i][k]) / (rows[i + 1][0] - rows[i][0])
+    def speed(i, k):
+        if i in (0, len(rows) - 1): return 0
+        a, b = slope(i - 1, k), slope(i, k)
+        return 0 if a * b <= 0 else 2 * a * b / (a + b)
+    h = rows[n][0] - rows[n - 1][0]; u = min(1, max(0, (at - rows[n - 1][0]) / h))
+    return [rows[n - 1][k] * (2*u**3 - 3*u*u + 1) + speed(n - 1, k) * h * (u**3 - 2*u*u + u)
+            + rows[n][k] * (3*u*u - 2*u**3) + speed(n, k) * h * (u**3 - u*u) for k in range(1, len(rows[0]))]
+
+
+def quat(e):
+    x, y, z = (math.radians(v) / 2 for v in e)
+    cx, sx, cy, sy, cz, sz = math.cos(x), math.sin(x), math.cos(y), math.sin(y), math.cos(z), math.sin(z)
+    return [cx*cy*cz + sx*sy*sz, sx*cy*cz - cx*sy*sz, cx*sy*cz + sx*cy*sz, cx*cy*sz - sx*sy*cz]
+
+
+def quats(rows):
+    """Turning keys as quaternions, so that a combined turn is one turn and not three separate ones."""
+    made = []
+    for at, *e in rows:
+        q = quat(e)
+        if made and sum(i * j for i, j in zip(q, made[-1][1:])) < 0: q = [-i for i in q]
+        made.append((at, *q))
+    return made
+
+
+def degrees(q):
+    n = math.sqrt(sum(i * i for i in q)); w, x, y, z = (i / n for i in q)
     return [math.degrees(math.atan2(2 * (w*x + y*z), 1 - 2 * (x*x + y*y))), math.degrees(math.asin(max(-1, min(1, 2 * (w*y - z*x))))),
             math.degrees(math.atan2(2 * (w*z + x*y), 1 - 2 * (y*y + z*z)))]
 
@@ -233,7 +252,7 @@ def turned(e, p):
     return x, y, z
 
 
-def steady(pos, rot, points, blur=.05, tol=.03):
+def steady(pos, rot, points, blur=.03, tol=.02):
     """Key frames whose in-between frames stay on the intended path (idea: steady() in the owner's reference models.py).
 
     The game interpolates x, y and z separately, so a big combined turn wobbles, most of all far from the pivot.
@@ -241,17 +260,13 @@ def steady(pos, rot, points, blur=.05, tol=.03):
     frames are dropped only while every watched point stays within `tol` pixels of that path. Position and
     rotation always share one list of times. Returns (time, position, rotation) rows."""
     end = max(rows[-1][0] for rows in (pos, rot)); count = round(end * 120)
-    def pose(rows, at, turning):
-        i = next((k for k in range(1, len(rows)) if rows[k][0] >= at - 1e-9), len(rows) - 1)
-        (t0, *a), (t1, *b) = rows[i - 1], rows[i]
-        f = min(1, max(0, (at - t0) / (t1 - t0)))
-        return turn_mix(a, b, f) if turning else [p + (q - p) * f for p, q in zip(a, b)]
-    def soft(rows, at, turning):
+    spin = quats(rot)
+    def soft(rows, at):
         w = min(blur, at, end - at)
-        if w < 1e-6: return pose(rows, at, turning)
-        parts = [(4 - abs(k), pose(rows, at + w * k / 4, turning)) for k in range(-3, 4)]
-        return [sum(n * p[i] for n, p in parts) / 16 for i in range(3)]
-    path = [(end * k / count, soft(pos, end * k / count, False), soft(rot, end * k / count, True)) for k in range(count + 1)]
+        if w < 1e-6: return glide(rows, at)
+        parts = [(4 - abs(k), glide(rows, at + w * k / 4)) for k in range(-3, 4)]
+        return [sum(n * p[i] for n, p in parts) / 16 for i in range(len(rows[0]) - 1)]
+    path = [(end * k / count, soft(pos, end * k / count), degrees(soft(spin, end * k / count))) for k in range(count + 1)]
     where = lambda p, e: [[q + m for q, m in zip(turned(e, point), p)] for point in points]
     true = [where(p, e) for _, p, e in path]
     def ok(a, b):
@@ -271,58 +286,63 @@ def steady(pos, rot, points, blur=.05, tol=.03):
 SEAT = (MAG[0] + HAND[0], MAG[1] - HAND[1] - HELD[1], MAG[2] - HAND[2] - HELD[2])   # hand puts the magazine into the well
 NEAR = (SEAT[0] - 2.4, SEAT[1] - 3.2, SEAT[2])
 ZERO = (0, 0, 0)
-FIRE = {"rig_position": [(0, 0, 0, 0), (.02, 0, .12, -1.1), (.04, 0, .1, -.8), (.07, 0, .03, -.25), (.1, 0, 0, 0)],
-        "rig_rotation": [(0, 0, 0, 0), (.02, 2.2, .3, -.6), (.04, 1.6, .2, -.4), (.07, .5, 0, -.1), (.1, 0, 0, 0)]}
-DRAW = {"rig_position": [(0, 2, -12, -3), (.2, .8, -3.4, -1), (.4, 0, .5, 0), (.55, 0, 0, 0)],
-        "rig_rotation": [(0, -34, 14, -22), (.2, -8, 6, -8), (.4, 2, -1, 1), (.55, 0, 0, 0)]}
+DRAW = {"rig_position": [(0, 2, -13, -3), (.17, .7, -3.4, -.8), (.31, -.15, .75, .3), (.43, .03, -.18, 0), (.55, 0, 0, 0)],
+        "rig_rotation": [(0, -42, 18, -30), (.17, -9, 7, -13), (.31, 4.5, -2, 4), (.43, -.9, .4, -.8), (.55, 0, 0, 0)]}
+# Tip the rifle up and over, let the old magazine fall, bring a new one, lay the rifle flat, push it home, settle.
 RELOAD = {
-    "gun_position": [(0, *ZERO), (.2, -.6, 1.2, 1), (.4, -1.6, 1.8, 3), (.75, -1.6, 2, 3), (.95, -2.2, 2.2, 3), (1.1, -2, 1.8, 3), (1.35, -.6, .4, 1), (1.6, *ZERO)],
-    "gun_rotation": [(0, *ZERO), (.2, 6, -8, 16), (.4, 12, -20, 34), (.75, 13, -22, 36), (.95, 5, -32, 34), (1.1, 7, -28, 32), (1.35, 3, -8, 10), (1.6, *ZERO)],
-    "hand_position": [(0, *ZERO), (.15, -3, -5, -4), (.35, -5, -13, -8), (.5, -4.4, -9, -7), (.75, *NEAR), (.9, *SEAT), (1.1, *SEAT), (1.35, -1.2, -1.6, -1.6), (1.6, *ZERO)],
-    "hand_rotation": [(0, *ZERO), (.35, 14, 10, 0), (.75, 0, 6, 0), (.9, *ZERO), (1.6, *ZERO)],
-    "old_position": [(0, *ZERO), (.2, *ZERO), (.45, -1, -9, -1), (.7, *ZERO), (1.6, *ZERO)],
-    "new_rotation": [(0, *ZERO), (.35, 20, -20, 24), (.75, 8, 0, 8), (.9, *ZERO), (1.6, *ZERO)],
-    "old_shown": [(0, 1), (.4, 0), (1.0, 1)], "new_shown": [(0, 0), (.35, 1), (1.0, 0)]}
+    "gun_position": [(0, *ZERO), (.12, -.5, .5, .7), (.3, -1.5, 2, 2.6), (.55, -1.5, 2.9, 2.6), (.78, -1.9, 2.5, 3), (.97, -2.9, 1.7, 3.6), (1.06, -2.95, 2.25, 3.5),
+                     (1.17, -2.8, 1.6, 3.5), (1.38, -.5, -.5, .5), (1.5, .03, .1, 0), (1.6, *ZERO)],
+    "gun_rotation": [(0, *ZERO), (.12, 3, -4, 9), (.3, 13, -14, 30), (.55, 18, -20, 41), (.78, 11, -27, 38), (.97, 1, -38, 28), (1.06, 4.5, -37, 24),
+                     (1.17, 1, -36, 26), (1.38, -2.2, -3, 1), (1.5, .6, .4, -.8), (1.6, *ZERO)],
+    "hand_position": [(0, *ZERO), (.14, -2.6, -4, -3.4), (.34, -5, -12.5, -8), (.52, -5, -11.5, -8), (.8, NEAR[0] - .6, NEAR[1] - .8, NEAR[2]), (.96, SEAT[0] - .2, SEAT[1] - 1.1, SEAT[2]),
+                      (1.06, *SEAT), (1.16, *SEAT), (1.42, -.7, -1.1, -.9), (1.6, *ZERO)],
+    "hand_rotation": [(0, *ZERO), (.34, 14, 10, 0), (.8, 3, 6, 0), (1.0, *ZERO), (1.6, *ZERO)],
+    "old_position": [(0, *ZERO), (.17, *ZERO), (.43, -1.2, -11, -1), (.75, *ZERO), (1.6, *ZERO)],
+    "new_rotation": [(0, *ZERO), (.34, 22, -22, 26), (.8, 6, -3, 7), (.98, *ZERO), (1.6, *ZERO)]}
+RELOAD_SWAP, INSPECT_SWAP = (.42, 1.1), (.55, 2.72)             # between these seconds the hand holds the magazine
 INSPECT = {
-    "gun_position": [(0, *ZERO), (.3, -1.4, 1.6, 3), (.7, -1.2, 1.6, 3), (2.4, -1, 1.8, 3), (2.75, -1.4, 1.6, 3), (3.1, -.8, 1, 2), (3.5, -2.6, -.6, 5), (4.5, -2.6, -.4, 5), (5, *ZERO)],
-    "gun_rotation": [(0, *ZERO), (.3, 12, -20, 32), (.7, 12, -20, 32), (2.4, 11, -22, 34), (2.75, 12, -20, 32), (3.1, 6, -8, 0), (3.5, 16, -4, -62), (4.5, 18, -2, -68), (5, *ZERO)],
-    "hand_position": [(0, *ZERO), (.3, *SEAT), (.6, *SEAT), (.8, *NEAR), (1.1, -4.4, -4.6, -7), (2.2, -4.4, -4.2, -7), (2.4, *NEAR), (2.6, *SEAT), (2.9, *SEAT), (3.3, -3, -6, -5), (4.5, -3, -6, -5), (5, *ZERO)],
-    "hand_rotation": [(0, *ZERO), (.8, *ZERO), (1.1, 6, 14, 0), (2.2, 6, 14, 0), (2.4, *ZERO), (5, *ZERO)],
-    "new_rotation": [(0, *ZERO), (.8, *ZERO), (1.2, -10, 40, -18), (1.7, -10, -50, 14), (2.2, -4, 10, 0), (2.4, *ZERO), (5, *ZERO)],
-    "old_shown": [(0, 1), (.55, 0), (2.7, 1)], "new_shown": [(0, 0), (.55, 1), (2.7, 0)]}
+    "gun_position": [(0, *ZERO), (.35, -1.4, 1.6, 2.8), (.7, -1.2, 1.7, 3), (1.6, -1, 2, 3.1), (2.4, -1.1, 1.8, 3), (2.62, -1.45, 2, 3), (2.8, -1.3, 1.5, 3), (3.15, -1.2, .6, 3),
+                     (3.55, -2.6, -.5, 5), (4.1, -2.7, -.2, 5.1), (4.5, -2.5, -.5, 4.9), (4.85, -.1, -.3, .2), (5, *ZERO)],
+    "gun_rotation": [(0, *ZERO), (.35, 12, -19, 31), (.7, 12.5, -20.5, 33), (1.6, 10.5, -23, 35), (2.4, 11.5, -21, 33), (2.62, 14, -20, 30), (2.8, 11, -20, 31), (3.15, 9, -10, -8),
+                     (3.55, 16, -4, -60), (4.1, 18.5, -1.5, -68), (4.5, 16.5, -3, -63), (4.85, -1.2, .4, 3), (5, *ZERO)],
+    "hand_position": [(0, *ZERO), (.35, *SEAT), (.58, *SEAT), (.8, *NEAR), (1.15, -4.4, -4.6, -7), (1.7, -4.5, -4.1, -7), (2.15, -4.3, -4.5, -7), (2.42, *NEAR), (2.62, *SEAT), (2.86, *SEAT),
+                      (3.3, -3, -6, -5), (4.5, -3, -6, -5), (5, *ZERO)],
+    "hand_rotation": [(0, *ZERO), (.8, *ZERO), (1.15, 6, 14, 0), (2.15, 6, 14, 0), (2.45, *ZERO), (5, *ZERO)],
+    "new_rotation": [(0, *ZERO), (.8, *ZERO), (1.2, -10, 40, -18), (1.7, -10, -50, 14), (2.15, -4, 10, 0), (2.45, *ZERO), (5, *ZERO)]}
 
 
 def hand_work():
-    """Reload, inspection, draw and recoil of the rifle, timed from the owner's screen recording."""
+    """Reload, inspection and draw of the rifle, timed from the owner's screen recording. Recoil is a spring, see rifle_client."""
     bones_of = {"rig": ["fp_rig"], "gun": ["fp_gun"], "hand": ["fp_sup_right", "fp_sup_left"],
                 "old": ["fp_mag"], "new": ["fp_new_right", "fp_new_left"]}
     watch = {"rig": [(0, 5, 22), (0, 3, -12)], "gun": [(0, 5, 22), (0, 3, -12)]}      # muzzle and butt
-    def anim(plan, clock, strength="", **how):
+    def anim(plan, clock):
         bones, length = {}, 0
-        cell = lambda v, flip: 0 if abs(v) < .0005 else f"{v:.3f}{' * v.s' if flip else ''}{strength}" if flip or strength else round(v, 3)
+        cell = lambda v, flip: 0 if abs(v) < .0005 else f"{v:.3f} * v.s" if flip else round(v, 3)
         for part in dict.fromkeys(name.split("_")[0] for name in plan):
-            pos, rot, shown = (plan.get(f"{part}_{c}") for c in ("position", "rotation", "shown"))
+            pos, rot = (plan.get(f"{part}_{c}") for c in ("position", "rotation"))
             made = {}
-            if pos or rot:
-                still = [(0, 0, 0, 0), ((pos or rot)[-1][0], 0, 0, 0)]
-                rows = steady(pos or still, rot or still, watch.get(part, [(0, 0, 5), (3, 3, 0)]), **how)
-                length = max(length, rows[-1][0])
-                if pos: made["position"] = {f"{at:.4f}": [cell(v, m) for v, m in zip(p, (True, False, False))] for at, p, _ in rows}
-                if rot: made["rotation"] = {f"{at:.4f}": [cell(v, m) for v, m in zip(e, (False, True, True))] for at, _, e in rows}
-            if shown:                                               # switch within one frame, three numbers each
-                made["scale"] = {}
-                for i, (at, v) in enumerate(shown):
-                    if i: made["scale"][f"{at - .001:.4f}"] = [shown[i - 1][1]] * 3
-                    made["scale"][f"{at:.4f}"] = [v] * 3
+            still = [(0, 0, 0, 0), ((pos or rot)[-1][0], 0, 0, 0)]
+            rows = steady(pos or still, rot or still, watch.get(part, [(0, 0, 5), (3, 3, 0)]))
+            length = max(length, rows[-1][0])
+            if pos: made["position"] = {f"{at:.4f}": [cell(v, m) for v, m in zip(p, (True, False, False))] for at, p, _ in rows}
+            if rot: made["rotation"] = {f"{at:.4f}": [cell(v, m) for v, m in zip(e, (False, True, True))] for at, _, e in rows}
             for b in bones_of[part]: bones[b] = made
         return {"loop": "hold_on_last_frame", "animation_length": length, "anim_time_update": clock, "bones": bones}
-    return {"animation.mch.rifle.fire": anim(FIRE, "v.kick_t", " * v.k", blur=0),
-            "animation.mch.rifle.draw": anim(DRAW, "v.draw_t"),
-            "animation.mch.rifle.reload": anim(RELOAD, "v.work_t"),
-            "animation.mch.rifle.inspect": anim(INSPECT, "v.work_t")}
+    return {"animation.mch.rifle.draw": anim(DRAW, "v.draw_t"),
+            "animation.mch.rifle.reload": anim(RELOAD, "v.reload_t"),
+            "animation.mch.rifle.inspect": anim(INSPECT, "v.inspect_t")}
 
 
-SHARED = ("aiming", "reloading", "inspecting", "sliding", "armed", "shot", "left_hand", "pos_x", "pos_y", "pos_z")
+def damp(var, target, seconds):
+    """Molang for a critically damped spring: var follows target and never changes speed abruptly, at any frame rate."""
+    return (f"v.q_o = {2 / seconds:.3f}; v.q_x = v.q_o * v.dt; v.q_e = 1.0 / (1.0 + v.q_x + 0.48 * v.q_x * v.q_x + 0.235 * v.q_x * v.q_x * v.q_x); "
+            f"v.q_g = {target}; v.q_c = {var} - v.q_g; v.q_m = ({var}_v + v.q_o * v.q_c) * v.dt; "
+            f"{var}_v = ({var}_v - v.q_o * v.q_m) * v.q_e; {var} = v.q_g + (v.q_c + v.q_m) * v.q_e;")
+
+
+KICK = ("v.hit = v.shot >= 0.0 && v.shot != {0} ? 1.0 : 0.0; v.kick_v = v.kick_v + v.hit * 109.0; "
+        "v.side = v.hit > 0.5 ? math.random(-1.0, 1.0) : v.side; v.shot = {0};")          # one push of size 1 per bullet
 
 
 def player_client():
@@ -330,19 +350,17 @@ def player_client():
     d = json.loads((ROOT / "tools/vanilla/player.entity.json").read_text(encoding="utf-8"))
     desc = d["minecraft:client_entity"]["description"]
     P = lambda n: f"q.property('mch:{n}')"
-    smooth = lambda var, target, rate: f"{var} = {var} + ({target} - {var}) * math.min(1.0, q.delta_time * {rate});"
     names = ("aim", "slide", "reload", "inspect")
-    desc["scripts"]["initialize"] += [f"v.mch_{n} = 0.0;" for n in names] + ["v.mch_t = 0.0;", "v.mch_kick = 0.0;"]
+    own = lambda text: re.sub(r"\bv\.(?!mch_)", "v.mch_", text)
+    desc["scripts"]["initialize"] += [f"v.mch_{n} = 0.0; v.mch_{n}_v = 0.0;" for n in (*names, "kick")] + ["v.mch_t = 0.0;", "v.mch_shot = -1.0;", "v.mch_side = 0.0;"]
     desc["scripts"]["pre_animation"] += [
-        *(smooth(f"v.mch_{n}", P(p), 12.0) for n, p in zip(names, ("aiming", "sliding", "reloading", "inspecting"))),
-        f"v.mch_t = {P('reloading')} ? v.mch_t + q.delta_time : 0.0;",
-        f"v.mch_kick = {P('firing')} ? math.abs(math.sin(q.life_time * 1800.0)) : 0.0;"]
+        "v.mch_dt = math.min(q.delta_time, 0.05);",
+        *(own(damp(f"v.{n}", P(p), .09)) for n, p in zip(names, ("aiming", "sliding", "reloading", "inspecting"))),
+        own(KICK.format(P("shot"))), own(damp("v.kick", "0.0", .05)),
+        f"v.mch_t = {P('reloading')} ? v.mch_t + q.delta_time : 0.0;"]
     away = "!v.is_first_person && !v.map_face_icon && q.is_alive"
     desc["animations"].update({"mch_hold": "animation.mch.player.hold", "mch_slide": "animation.mch.player.slide"})
     desc["scripts"]["animate"] += [{"mch_slide": f"{away} && {P('sliding')}"}, {"mch_hold": f"{away} && {P('armed')}"}]
-    # For the rifle: an attachable can read its owner's variables (the vanilla spear does), so publish the state as variables.
-    desc["scripts"]["initialize"] += [f"v.mch_is_{n} = 0.0;" for n in SHARED]
-    desc["scripts"]["pre_animation"] += [f"v.mch_is_{n} = {P(n)};" for n in SHARED]
     out(RP / "entity/player.entity.json", d)
     look = "math.clamp(q.target_x_rotation, -60.0, 60.0) - q.is_sneaking * (1.0 - v.mch_slide) * 28.0 + v.mch_slide * 40.0"
     turned = "math.clamp(q.target_y_rotation, -50.0, 50.0)"
@@ -367,7 +385,7 @@ def player_client():
 
 
 def rifle_client():
-    P = lambda n: f"c.owning_entity->v.mch_is_{n}"
+    P = lambda n: f"c.owning_entity->q.property('mch:{n}')"   # proven in the game (v0.1.5)
     # Aiming puts the ring sights exactly on the screen centre: x 0, sight height = eye height.
     sight = (GRIP_V - SIGHT_V) * FP
     ads = [-GUN_POS[0], -GUN_POS[1] - sight, (1337 - GRIP_U) * FP - GUN_POS[2]]   # eye just behind the butt
@@ -377,22 +395,22 @@ def rifle_client():
             "animation.mch.rifle.first_person": {"loop": True, "bones": {
                 "fp_rig": {
                     "position": [
-                        f"math.lerp(v.hand ? {-2 * GUN_POS[0]} : 0.0, {ads[0]}, v.aim) + v.px * (1.0 - v.aim)",
-                        f"v.aim * {ads[1]} + v.py * (1.0 - v.aim) - v.slide * 1.2",
-                        f"v.aim * {ads[2]} + v.pz * (1.0 - v.aim)"],
-                    "rotation": [f"{GUN_ROT[0]} * (1.0 - v.aim)",
-                                 f"(v.hand ? {-GUN_ROT[1]} : {GUN_ROT[1]}) * (1.0 - v.aim)",
-                                 "v.slide * 24.0 * v.s"]},
+                        f"math.lerp(v.hand ? {-2 * GUN_POS[0]} : 0.0, {ads[0]}, v.aim) + v.px * (1.0 - v.aim) + (v.bob_x - v.arc * 0.5) * v.s",
+                        f"v.aim * {ads[1]} + v.py * (1.0 - v.aim) - v.slide * 1.2 + v.bob_y - v.arc * 0.7 + v.kick * 0.1 * v.k",
+                        f"v.aim * {ads[2]} + v.pz * (1.0 - v.aim) - (v.kick * 1.15 + v.climb * 0.3) * v.k"],
+                    "rotation": [f"{GUN_ROT[0]} * (1.0 - v.aim) + (v.kick * 2.4 + v.climb * 0.9) * v.k + v.bob_y * 1.2",
+                                 f"(v.hand ? {-GUN_ROT[1]} : {GUN_ROT[1]}) * (1.0 - v.aim) + v.twist * 0.5 * v.k",
+                                 "(v.slide * 24.0 - v.arc * 6.0 + v.bob_x * 2.0) * v.s + v.twist * 1.1 * v.k"]},
+                "fp_mag": {"scale": ["1.0 - v.held"] * 3},
                 "fp_stock": {"rotation": ["v.aim * -7.7", 0, 0]},
                 "fp_arms_right": {"scale": ["v.hand ? 0.0 : 1.0"] * 3},
                 "fp_arms_left": {"scale": ["v.hand ? 1.0 : 0.0"] * 3},
                 "fp_sup_right": {"scale": ["v.hand ? 0.0 : 1.0"] * 3},
                 "fp_sup_left": {"scale": ["v.hand ? 1.0 : 0.0"] * 3},
-                **{f"fp_new_{s}": {"scale": [f"({P('reloading')} || {P('inspecting')}) ? 1.0 : 0.0"] * 3} for s in ("right", "left")},
+                **{f"fp_new_{s}": {"scale": ["v.held"] * 3} for s in ("right", "left")},
                 "tp_gun": {"scale": [0, 0, 0]}}},
             **hand_work(),
             "animation.mch.rifle.third_person": {"loop": True, "bones": {"fp_view": {"scale": [0, 0, 0]}}}}}))
-    smooth = lambda var, target, rate: f"{var} = {var} + ({target} - {var}) * math.min(1.0, q.delta_time * {rate});"
     out(RP / "attachables/mch_rifle.entity.json", {
         "format_version": "1.10.0",
         "minecraft:attachable": {"description": {
@@ -403,23 +421,35 @@ def rifle_client():
             "animations": {"first_person": "animation.mch.rifle.first_person",
                            "third_person": "animation.mch.rifle.third_person",
                            "reload": "animation.mch.rifle.reload", "inspect": "animation.mch.rifle.inspect",
-                           "fire": "animation.mch.rifle.fire", "draw": "animation.mch.rifle.draw"},
+                           "draw": "animation.mch.rifle.draw"},
             "scripts": {
-                "initialize": ["v.aim = 0.0;", "v.kick_t = 1.0;", "v.shot = 0.0;", "v.k = 1.0;", "v.draw_t = 0.0;", "v.wait = 0.0;", "v.slide = 0.0;", "v.work_t = 0.0;", "v.s = 1.0;",
-                               "v.hand = 0.0;", "v.px = 0.0;", "v.py = 0.0;", "v.pz = 0.0;"],
+                "initialize": [*(f"v.{n} = 0.0; v.{n}_v = 0.0;" for n in ("aim", "slide", "kick", "climb", "twist", "move", "px", "py", "pz")),
+                               *(f"v.{n} = 0.0;" for n in ("arc", "bob_x", "bob_y", "side", "held", "draw_t", "wait", "hand", "dt",
+                                                          "reload_t", "reload_on", "reload_w", "inspect_t", "inspect_on", "inspect_w")),
+                               "v.shot = -1.0;", "v.k = 1.0;", "v.s = 1.0;"],
                 "pre_animation": [
-                    f"v.hand = {P('left_hand')};", f"v.px = {P('pos_x')};", f"v.py = {P('pos_y')};", f"v.pz = {P('pos_z')};",
-                    smooth("v.aim", P("aiming"), 16.0), smooth("v.slide", P("sliding"), 18.0),
-                    "v.s = v.hand ? -1.0 : 1.0;",
-                    f"v.work_t = ({P('reloading')} || {P('inspecting')}) ? v.work_t + q.delta_time : 0.0;",
-                    f"v.kick_t = v.shot == {P('shot')} ? v.kick_t + q.delta_time : 0.0;", f"v.shot = {P('shot')};",   # restarts with every bullet
+                    "v.dt = math.min(q.delta_time, 0.05);",
+                    f"v.hand = {P('left_hand')};", "v.s = v.hand ? -1.0 : 1.0;",
+                    *(damp(f"v.p{x}", P(f"pos_{x}"), .1) for x in "xyz"),
+                    damp("v.aim", P("aiming"), .075), damp("v.slide", P("sliding"), .1),
+                    "v.arc = math.sin(math.clamp(v.aim, 0.0, 1.0) * 180.0);",          # the rifle swings through a small arc on its way to the eye
                     "v.k = 1.0 - v.aim * 0.65;",
+                    KICK.format(P("shot")), damp("v.kick", "0.0", .05),                # recoil: every bullet pushes the same spring, so bursts flow
+                    damp("v.climb", P("firing"), .14), damp("v.twist", f"{P('firing')} ? v.side : 0.0", .06),
+                    damp("v.move", "math.clamp(c.owning_entity->q.modified_move_speed, 0.0, 1.0) * (1.0 - v.slide)", .12),
+                    "v.bob_x = (math.cos(c.owning_entity->q.modified_distance_moved * 38.17) * v.move * 0.28 + math.sin(q.life_time * 50.0) * 0.05) * (1.0 - v.aim * 0.93);",
+                    "v.bob_y = (math.sin(c.owning_entity->q.modified_distance_moved * 76.34) * v.move * 0.16 + math.sin(q.life_time * 100.0) * 0.07) * (1.0 - v.aim * 0.93);",
+                    # work animations fade out when they are interrupted instead of snapping back
+                    *(line for n, p in (("reload", "reloading"), ("inspect", "inspecting")) for line in (
+                        f"v.{n}_t = {P(p)} && !v.{n}_on ? 0.0 : v.{n}_t + v.dt;", f"v.{n}_on = {P(p)};",
+                        f"v.{n}_w = v.{n}_on ? 1.0 : math.max(0.0, v.{n}_w - v.dt * 6.0);")),
+                    f"v.held = (v.reload_on && v.reload_t > {RELOAD_SWAP[0]} && v.reload_t < {RELOAD_SWAP[1]}) || (v.inspect_on && !v.reload_on && v.inspect_t > {INSPECT_SWAP[0]} && v.inspect_t < {INSPECT_SWAP[1]}) ? 1.0 : 0.0;",
                     f"v.wait = {P('armed')} ? 0.0 : v.wait + q.delta_time;",            # out of sight until the draw starts, but never for long
                     f"v.draw_t = {P('armed')} || v.wait > 0.4 ? v.draw_t + q.delta_time : 0.0;"],
                 "animate": [{"first_person": "c.is_first_person"}, {"third_person": "!c.is_first_person"},
-                            {"fire": "c.is_first_person && v.kick_t < 0.1"}, {"draw": "c.is_first_person && v.draw_t < 0.55"},
-                            {"reload": f"c.is_first_person && {P('reloading')}"},
-                            {"inspect": f"c.is_first_person && {P('inspecting')} && !{P('reloading')}"}]},
+                            {"draw": "c.is_first_person && v.draw_t < 0.55"},
+                            {"reload": "c.is_first_person ? v.reload_w : 0.0"},
+                            {"inspect": "c.is_first_person ? v.inspect_w * (1.0 - v.reload_w) : 0.0"}]},
             "render_controllers": ["controller.render.item_default"]}}})
 
 
@@ -625,6 +655,9 @@ def gradient(size, top, bottom, radius, ss=4):
     return im.resize(size, Image.LANCZOS)
 
 
+PX = 4                                       # texture pixels per interface unit
+
+
 def rounded_trapezoid(d, x0, x1, y0, y1, inset, r, fill):
     """inset > 0: narrower at the bottom; < 0: narrower at the top."""
     t, b = max(0, -inset), max(0, inset)
@@ -633,43 +666,56 @@ def rounded_trapezoid(d, x0, x1, y0, y1, inset, r, fill):
     for x, y in pts: d.ellipse([x - r, y - r, x + r, y + r], fill=fill)
 
 
-# Slot boxes measured on images/00_global_01.png (373 x 187); index 0 is the selected look.
-HOTBAR = (373, 187)
-SLOTS = [(48, 146), (147, 219), (219, 292), (292, 365)]
-
-
 def icon_image(name):
     ic = Image.open(ROOT / f"tools/art/icon_{name}.png").convert("RGBA")
     if name == "rifle": ic = ic.rotate(-30, Image.BICUBIC, expand=True)      # muzzle to the upper left
     return ic.crop(ic.getbbox())
 
 
+def glyph(name, height, color=(255, 255, 255)):
+    """White lettering from tools/art (Rubik and Noto Sans TC, both open fonts) with a soft shadow for bright backgrounds."""
+    m = Image.open(ROOT / f"tools/art/{name}.png").convert("L"); w = round(m.width * height / m.height)
+    m = m.resize((w, height), Image.LANCZOS); off = max(1, height // 22)
+    im, dark = Image.new("RGBA", m.size, (*color, 0)), Image.new("L", m.size, 0)
+    dark.paste(m, (off, off)); shade = Image.new("RGBA", m.size, (10, 10, 14, 0)); shade.putalpha(dark.filter(ImageFilter.GaussianBlur(off * .7)).point(lambda v: v * 7 // 10))
+    im.putalpha(m); return Image.alpha_composite(shade, im)
+
+
+# Four slots like images/00_global_01.png: the chosen one is large and dark, the others small and grey. In interface units.
+HOTBAR, SLOT_BIG, SLOT_SMALL, SLOT_GAP = (168, 58), (62, 42), (32, 30), 3
+
+
+def slot_boxes(selected):
+    x, boxes = HOTBAR[0], []
+    for i in reversed(range(4)):
+        w, h = SLOT_BIG if i == selected else SLOT_SMALL
+        boxes.insert(0, (x - w, HOTBAR[1] - h, x, HOTBAR[1])); x -= w + SLOT_GAP
+    return boxes
+
+
 def hotbar(selected):
-    ss = 4; W_, H_ = HOTBAR[0] * ss, HOTBAR[1] * ss
+    ss = 2 * PX; W_, H_ = HOTBAR[0] * ss, HOTBAR[1] * ss
     im = Image.new("RGBA", (W_, H_), (0, 0, 0, 0))
-    for i in range(4):
-        layer = Image.new("RGBA", (W_, H_), (0, 0, 0, 0)); d = ImageDraw.Draw(layer)
-        x0, x1 = (v * ss for v in SLOTS[i])
+    for i, box in enumerate(slot_boxes(selected)):
+        x0, y0, x1, y1 = (round(v * ss) for v in box); mask = Image.new("L", (W_, H_), 0)
+        rounded_trapezoid(ImageDraw.Draw(mask), x0, x1, y0, y1, 3 * ss if i % 2 == 0 else -3 * ss, 2 * ss, 255)
+        layer = Image.new("RGBA", (W_, H_), (0x60, 0x62, 0x6E, 0))
         if i == selected:
-            mask = Image.new("L", (W_, H_), 0)
-            rounded_trapezoid(ImageDraw.Draw(mask), x0, x1, 104 * ss, 182 * ss, 12 * ss, 6 * ss, 255)
-            g = Image.new("L", (1, H_), 0)
-            for y in range(H_): g.putpixel((0, y), int(255 * min(1, max(0, (y / ss - 104) / 72))))
+            g = Image.new("L", (1, H_), 0); layer = Image.new("RGBA", (W_, H_), (0x0C, 0x0C, 0x10, 0))
+            for y in range(H_): g.putpixel((0, y), int(70 + 175 * min(1, max(0, (y - y0) / (y1 - y0)))))
             layer.putalpha(Image.composite(g.resize((W_, H_)), Image.new("L", (W_, H_), 0), mask))
-        else:
-            rounded_trapezoid(d, x0, x1, 105 * ss, 171 * ss, (6 if i % 2 == 0 else -6) * ss, 5 * ss, (0x60, 0x62, 0x6E, 170))
+        else: layer.putalpha(mask.point(lambda v: v * 175 // 255))
         im.alpha_composite(layer)
-    for slot, name, big, small in ((0, "rifle", 136, 100), (2, "fists", 78, 68), (3, "bomb", 58, 50)):
-        ic, on = icon_image(name), selected == slot
-        w = (big if on else small) * ss; ic = ic.resize((w, round(ic.height * w / ic.width)), Image.LANCZOS)
-        x0, x1 = SLOTS[slot]
-        left = 143 * ss - ic.width if slot == 0 else (x0 + x1) * ss // 2 - ic.width // 2
-        im.alpha_composite(ic, (max(0, left), (182 if on else 173) * ss - ic.height))
-    d = ImageDraw.Draw(im)                # three bullets beside the ammo count
-    for k in range(3):
-        x = (125 + k * 5) * ss
-        d.ellipse([x, 162 * ss, x + 3.4 * ss, 168 * ss], fill="white"); d.rectangle([x, 165 * ss, x + 3.4 * ss, 174 * ss], fill="white")
-    return im.resize(HOTBAR, Image.LANCZOS)
+    for slot, name, big, small, lift in ((0, "rifle", 64, 30, 9), (2, "fists", 38, 24, 0), (3, "bomb", 25, 16, 0)):
+        x0, y0, x1, y1 = slot_boxes(selected)[slot]; on = selected == slot
+        ic = icon_image(name); w = (big if on else small) * ss; ic = ic.resize((w, round(ic.height * w / ic.width)), Image.LANCZOS)
+        im.alpha_composite(ic, (max(0, round((x0 + x1) / 2 * ss - ic.width / 2 - (2 * ss if on and slot == 0 else 0))), max(0, round(((y0 + y1) / 2 - (lift if on else (3 if slot == 0 else 0))) * ss - ic.height / 2))))
+    if selected == 0:                                                        # three bullets beside the ammo count
+        x0, y0, x1, y1 = slot_boxes(0)[0]; d = ImageDraw.Draw(im)
+        for k in range(3):
+            x = (x1 - 13.5 + k * 2.7) * ss
+            d.ellipse([x, (y1 - 9.6) * ss, x + 1.9 * ss, (y1 - 6) * ss], fill="white"); d.rectangle([x, (y1 - 8) * ss, x + 1.9 * ss, (y1 - 3.6) * ss], fill="white")
+    return im.resize((HOTBAR[0] * PX, HOTBAR[1] * PX), Image.LANCZOS)
 
 
 AVATARS = [("#5B3A21", "#D9A066", "#3F7FD1"), ("#E0B040", "#F0C8A0", "#3FA34D"),
@@ -688,21 +734,29 @@ def hud_art():
     shutil.rmtree(UI, ignore_errors=True); UI.mkdir(parents=True)   # generated files only
     for hp in range(MAX_HP + 1):
         t = hp / MAX_HP; c = hp_color(t)
-        bar = pill((360, 46), 7, c, t)
-        bar.alpha_composite(heart(16, (*(round(x * .74) for x in c), 255) if t > .97 else (255, 255, 255, 110)), (324, 15))
+        bar = pill((148 * PX, 17 * PX), 9, c, t)
+        bar.alpha_composite(heart(26, (*(round(x * .55) for x in c), 255) if t > .97 else (255, 255, 255, 150)), (133 * PX, 5 * PX + 1))
         bar.save(UI / f"hp_x{hp:03}.png", optimize=True)
-        pill((60, 10), 1, c, t).save(UI / f"mini_x{hp:03}.png", optimize=True)
-    gradient((145, 88), (0xFF, 0xD8, 0x00, 255), (0x5C, 0x55, 0x35, 255), 12).save(UI / "card.png", optimize=True)
-    timer = gradient((158, 78), (0x7B, 0x75, 0x7A, 255), (0x37, 0x37, 0x39, 255), 12)
+        pill((30 * PX, 5 * PX), 3, c, t).save(UI / f"mini_x{hp:03}.png", optimize=True)
+    gradient((78 * PX, 30 * PX), (0xFF, 0xD8, 0x00, 255), (0x5C, 0x55, 0x35, 255), 5 * PX).save(UI / "card.png", optimize=True)
+    timer = gradient((62 * PX, 30 * PX), (0x7B, 0x75, 0x7A, 255), (0x37, 0x37, 0x39, 255), 5 * PX)
     ss = 4; g = Image.new("RGBA", (18 * ss, 32 * ss), (0, 0, 0, 0)); d = ImageDraw.Draw(g)
     s = lambda *p: [(x * ss, y * ss) for x, y in p]
     d.rectangle([0, 0, 18 * ss, 4 * ss], fill="white"); d.rectangle([0, 28 * ss, 18 * ss, 32 * ss], fill="white")
     d.line(s((3, 4), (3, 10), (8, 16), (3, 22), (3, 28)), fill="white", width=int(2.5 * ss), joint="curve")
     d.line(s((15, 4), (15, 10), (10, 16), (15, 22), (15, 28)), fill="white", width=int(2.5 * ss), joint="curve")
     d.polygon(s((5, 9), (13, 9), (9, 15)), fill="white"); d.polygon(s((4, 28), (14, 28), (9, 21)), fill="white")
-    timer.alpha_composite(g.resize((18, 32), Image.LANCZOS), (22, 23)); timer.save(UI / "timer.png", optimize=True)
+    timer.alpha_composite(g.resize((8 * PX, 14 * PX), Image.LANCZOS), (9 * PX, 8 * PX))
+    timer.alpha_composite(glyph("digit_colon", 13 * PX), (round(29.6 * PX), round(8.2 * PX))); timer.save(UI / "timer.png", optimize=True)
     for i in range(4): hotbar(i).save(UI / f"hotbar_{'abcd'[i]}.png", optimize=True)
     for i, a in enumerate(AVATARS): avatar(*a).save(UI / f"avatar_{'abcd'[i]}.png", optimize=True)
+    for key, color in (("w", (255, 255, 255)), ("r", (0xFF, 0x4A, 0x3C))):       # digits as pictures; "_" is an empty place
+        for n in range(10): glyph(f"digit_{n}", 64, color).save(UI / f"n{key}{n}.png", optimize=True)
+        Image.new("RGBA", (4, 4), (0, 0, 0, 0)).save(UI / f"n{key}_.png")
+    for i, name in enumerate(("rifle", None, "fists", "bomb")):
+        plate = Image.new("RGBA", (72 * PX, 16 * PX), (0, 0, 0, 0))
+        if name: g = glyph(f"name_{name}", 16 * PX); plate.alpha_composite(g, (plate.width - g.width, 0))
+        plate.save(UI / f"name_{'abcd'[i]}.png", optimize=True)
     for item, name in (("assault_rifle", "rifle"), ("fists", "fists"), ("bomb", "bomb")):
         ic = icon_image(name); n = max(ic.size)
         sq = Image.new("RGBA", (n, n), (0, 0, 0, 0)); sq.alpha_composite(ic, ((n - ic.width) // 2, (n - ic.height) // 2))
@@ -716,18 +770,17 @@ def hud_art():
 
 # ---------------------------------------------------------------- HUD layout (JSON UI)
 # The script sends one fixed-width title (encodeHud in scripts/logic.js, same order; widths in bytes, a section sign is 2).
-# Structure and rules follow the owner's working reference pack: everything lives in hud_screen.json, texts carry a
-# colour code and "|" filling, picture names contain a letter, one slice per value, and comparisons test letters.
+# Structure and rules follow the owner's working reference pack: everything lives in hud_screen.json, # picture names contain a letter, one slice per value. Digits are pictures, two characters each: colour, then digit.
 PREFIX, LIVE = "mch:", "mch:on:"
-FIELDS = [("barA", 4), ("barB", 4), ("hpA", 6), ("hpB", 6), ("scA", 4), ("scB", 4), ("time", 7),
-          ("sel", 1), ("mag", 6), ("res", 6), ("avA", 1), ("avB", 1)]
+FIELDS = [("barA", 4), ("barB", 4), ("hpA", 6), ("smallA", 6), ("smallB", 6), ("scA", 2), ("scB", 2), ("min", 2), ("sec", 4),
+          ("sel", 1), ("mag", 4), ("res", 6), ("avA", 1), ("avB", 1)]
 TITLE = "#hud_title_text_string"
 
 
-def field(name):
+def field(name, skip=0, width=None):
     at = len(LIVE)
     for n, w in FIELDS:
-        if n == name: return f"(('%.{at + w}s' * {TITLE}) - ('%.{at}s' * {TITLE}))"
+        if n == name: at += skip; w = width or w; return f"(('%.{at + w}s' * {TITLE}) - ('%.{at}s' * {TITLE}))"
         at += w
     raise KeyError(name)
 
@@ -742,37 +795,44 @@ def hud_layout():
     T = "textures/ui/mch/"
     image = lambda tex, where: {"type": "image", **where, "texture": T + tex}
     # "#texture_file_system" lets a texture whose name is put together at run time be found in this pack
-    dynamic = lambda tex, where, dyn: {"type": "image", **where, "texture": "#texture", "property_bag": {"#texture_file_system": "InUserPackage"},
-                                       "bindings": bind(f"('{T}{tex}' + {field(dyn)})", "#texture")}
-    label = lambda dyn, where, align="center", scale=1.0, shadow=False: {
-        "type": "label", **where, "text": "#text", "text_alignment": align, "color": [1, 1, 1], "shadow": shadow,
-        "font_scale_factor": scale, "bindings": bind(f"({field(dyn)} - '|')", "#text")}
-    card = lambda side: {"type": "panel", "size": [66, 40], "controls": [
-        {"bg": image("card", at("center", [0, 0], ["100%", "100%"], 1))},
-        {"bar": dynamic("mini_", at("top_left", [5, 5], [32, 6], 2), "bar" + side)},
-        {"avatar": dynamic("avatar_", at("bottom_left", [5, -5], [16, 16], 2), "av" + side)},
-        {"hp": label("hp" + side, at("bottom_left", [22, -8], [20, 9], 2), "left", .9)},
-        {"score": label("sc" + side, at("right_middle", [-3, 0], [22, 20], 2), "center", 2.2)}]}
-    names = [{f"name_{slot}": {"type": "label", **at("top_right", [-4, 16], ["default", "default"], 3), "text": f"hud.mch.{name}", "localize": True,
-                               "shadow": True, "font_scale_factor": 1.5, "color": [1, 1, 1], "bindings": bind(f"({field('sel')} = '{slot}')", "#visible")}}
-             for slot, name in (("a", "assault_rifle"), ("c", "fists"), ("d", "bomb"))]
+    dynamic = lambda tex, where, dyn, part=(0, None): {"type": "image", **where, "texture": "#texture", "property_bag": {"#texture_file_system": "InUserPackage"},
+                                       "bindings": bind(f"('{T}{tex}' + {field(dyn, *part)})", "#texture")}
+    def number(dyn, where, height):
+        """Digits side by side. Empty places come first (right aligned) or last (left aligned), as the script sends them."""
+        w = round(height * 66 / 84 * .86, 2); count = dict(FIELDS)[dyn] // 2
+        return {"type": "stack_panel", "orientation": "horizontal", **at(where[0], where[1], [round(w * count, 2), height], 4), "controls": [
+            {f"d{i}": {"type": "panel", "size": [w, height], "controls": [
+                {"n": dynamic("n", at("center", [0, 0], [round(height * 66 / 84, 2), height], 4), dyn, (i * 2, 2))}]}} for i in range(count)]}
+    def card(side):
+        """Avatar, health bar and health on the outer side, score next to the clock; the right card mirrors the left one."""
+        mine = side == "A"; end, k = ("left_middle", 1) if mine else ("right_middle", -1)
+        return {"type": "panel", "size": [78, 30], "controls": [
+            {"bg": image("card", at("center", [0, 0], ["100%", "100%"], 1))},
+            {"avatar": dynamic("avatar_", at(end, [5 * k, 0], [20, 20], 2), "av" + side)},
+            {"bar": dynamic("mini_", at(end, [28 * k, -6], [30, 5], 2), "bar" + side)},
+            {"hp": number("small" + side, (end, [28 * k, 4]), 9)},
+            {"score": number("sc" + side, ("right_middle" if mine else "left_middle", [-5 * k, 0]), 17)}]}
+    top = HOTBAR[1] - SLOT_BIG[1]
     # Our data travels in a title; keep that title from being drawn, and leave everyone else's titles alone.
     free = {"binding_type": "view", "source_property_name": f"((#text - '{PREFIX}') = #text)", "target_property_name": "#visible"}
     out(RP / "ui/hud_screen.json", {
         "mch_hud": {"type": "panel", "size": ["100%", "100%"], "layer": 8, "bindings": bind(f"(not (({TITLE} - '{LIVE}') = {TITLE}))", "#visible"), "controls": [
-            {"health": {"type": "panel", **at("bottom_left", [8, -8], [150, 19], 1), "controls": [
+            {"health": {"type": "panel", **at("bottom_left", [10, -10], [148, 17], 1), "controls": [
                 {"bar": dynamic("hp_", at("center", [0, 0], ["100%", "100%"], 1), "barA")},
-                {"num": label("hpA", at("right_middle", [-17, 1], [40, 10], 2), "right", 1.1, True)}]}},
-            {"hotbar": {"type": "panel", **at("bottom_right", [-4, -4], [156, 78], 1), "controls": [
-                {"bg": dynamic("hotbar_", at("center", [0, 0], ["100%", "100%"], 1), "sel")}, *names,
-                {"mag": label("mag", at("bottom_right", [-121, -4], [24, 14], 3), "right", 1.4, True)},
-                {"res": label("res", at("bottom_right", [-104, -5], [16, 9], 3), "right", .85, True)}]}},
-            {"score": {"type": "stack_panel", "orientation": "horizontal", **at("top_middle", [0, 5], ["100%c", 40], 1), "controls": [
-                {"me": card("A")}, {"gap1": {"type": "panel", "size": [8, 1]}},
-                {"timer": {"type": "panel", "size": [72, 40], "controls": [
-                    {"bg": image("timer", at("center", [0, 0], ["100%", 36], 1))},
-                    {"time": label("time", at("center", [11, 1], [48, 14], 2), "center", 1.6)}]}},
-                {"gap2": {"type": "panel", "size": [8, 1]}}, {"enemy": card("B")}]}}]},
+                {"num": number("hpA", ("right_middle", [-17, 0]), 11)}]}},
+            {"hotbar": {"type": "panel", **at("bottom_right", [-10, -10], list(HOTBAR), 1), "controls": [
+                {"bg": dynamic("hotbar_", at("center", [0, 0], ["100%", "100%"], 1), "sel")},
+                {"name": dynamic("name_", at("top_right", [0, top - 19], [72, 16], 3), "sel")},
+                {"ammo": {"type": "panel", "size": ["100%", "100%"], "bindings": bind(f"({field('sel')} = 'a')", "#visible"), "controls": [
+                    {"mag": number("mag", ("bottom_left", [slot_boxes(0)[0][0] + 10, -2]), 14)},
+                    {"res": number("res", ("bottom_left", [slot_boxes(0)[0][0] + 30, -2.6]), 9)}]}}]}},
+            {"score": {"type": "stack_panel", "orientation": "horizontal", **at("top_middle", [0, 6], ["100%c", 30], 1), "controls": [
+                {"me": card("A")}, {"gap1": {"type": "panel", "size": [5, 1]}},
+                {"timer": {"type": "panel", "size": [62, 30], "controls": [
+                    {"bg": image("timer", at("center", [0, 0], ["100%", "100%"], 1))},
+                    {"min": number("min", ("left_middle", [21.6, 0]), 13)},
+                    {"sec": number("sec", ("left_middle", [36, 0]), 13)}]}},
+                {"gap2": {"type": "panel", "size": [5, 1]}}, {"enemy": card("B")}]}}]},
         "root_panel": {"modifications": [{"array_name": "controls", "operation": "insert_front", "value": [{"mch_hud@hud.mch_hud": {}}]}]},
         "hud_title_text/title_frame/title": {"modifications": [{"array_name": "bindings", "operation": "insert_back", "value": [free]}]},
         "hud_title_text/title_frame/title_background": {"bindings": [
