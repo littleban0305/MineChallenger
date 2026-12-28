@@ -441,9 +441,9 @@ export class Fighter {
       mag: this.mag, reserve: this.reserve, avatar: getSettings(this.player).avatar, enemyAvatar: enemy.avatar,
     });
     const now = system.currentTick;
-    if (text === this.sentHud && now - this.hudAt < 40) return; // 每 2 秒重送一次，避免漏掉
+    if (text === this.sentHud && now - this.hudAt < 100) return; // 每 5 秒重送一次，避免漏掉
     [this.sentHud, this.hudAt] = [text, now];
-    this.player.onScreenDisplay.setTitle(text, { fadeInDuration: 0, stayDuration: 100, fadeOutDuration: 0 });
+    this.player.onScreenDisplay.setTitle(text, { fadeInDuration: 0, stayDuration: 72000, fadeOutDuration: 0 });
   }
 
   get avatar() { return getSettings(this.player).avatar; }

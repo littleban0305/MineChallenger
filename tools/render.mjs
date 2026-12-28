@@ -21,14 +21,14 @@ const browser = await chromium.launch({ args: ["--use-gl=swiftshader", "--enable
 const page = await browser.newPage(); page.on("pageerror", e => { console.error(e); process.exitCode = 1; });
 await page.goto(`http://127.0.0.1:${server.address().port}/`);
 const shots = await page.evaluate(async data => {
-  const T = await import("/three.module.js"); const rad = Math.PI / 180, EYE = 1.62 * 16 / .9375;
+  const T = await import("/three.module.js"); const rad = Math.PI / 180, EYE = 27.44;
   // Bedrock files mirror X compared to a right-handed scene, hence the sign flips.
   const P = v => new T.Vector3(-v[0], v[1], v[2]), E = r => new T.Euler(-r[0] * rad, -r[1] * rad, r[2] * rad, "ZYX");
   const tex = await new T.TextureLoader().loadAsync(data.tex); tex.magFilter = T.NearestFilter; tex.minFilter = T.NearestFilter; tex.colorSpace = T.SRGBColorSpace;
   function molang(e, vars, q) {
     if (typeof e === "number") return e;
     const m = { lerp: (a, b, t) => a + (b - a) * t, abs: Math.abs, sin: d => Math.sin(d * rad), min: Math.min, clamp: (x, a, b) => Math.min(b, Math.max(a, x)) };
-    e = e.replace(/c\.owning_entity->q\.property\('mch:(\w+)'\)/g, "v.$1");
+    e = e.replace(/c\.owning_entity->v\.mch_is_(\w+)/g, "v.$1");
     return +new Function("v", "math", "q", `return (${e})`)(vars, m, q);
   }
   function build(bones, anims, vars = {}, q = {}) {

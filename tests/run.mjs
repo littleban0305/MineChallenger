@@ -8,7 +8,14 @@ await import("../packs/BP/scripts/main.js");
 const { world, system, step, Player } = S;
 let command; system.beforeEvents.startup.fire({ customCommandRegistry: { registerCommand: (d, f) => { command = f; } } });
 
-const hud = (p) => { const t = p.title.slice(6); return { on: t[0], hp: +t.slice(1, 4).replaceAll("_", ""), enemy: +t.slice(4, 7).replaceAll("_", ""), sc: t[7] + ":" + t[8], time: t.slice(9, 13), slot: t[13], mag: t.slice(14, 17).replaceAll("_", ""), res: t.slice(17, 20).replaceAll("_", ""), len: t.length }; };
+const PACK = (p) => JSON.parse(fs.readFileSync(new URL("../packs/RP/" + p, import.meta.url), "utf8"));
+const bytes = (s) => Buffer.from(s, "utf8").toString("latin1"); // 介面引擎用位元組計算長度
+const hud = (p) => {
+  assert.ok(p.title.startsWith("mch:on:")); const all = bytes(p.title); let at = 7;
+  const cut = (n) => all.slice(at, (at += n)), text = (n) => { const s = cut(n); assert.ok(s.startsWith(bytes("§f"))); return s.slice(3).replaceAll("|", ""); };
+  const bars = [cut(4), cut(4)], hp = +text(6), enemy = +text(6); assert.deepEqual(bars, [hp, enemy].map((v) => "x" + String(v).padStart(3, "0")));
+  return { hp, enemy, sc: text(4) + ":" + text(4), time: text(7), slot: String("abcd".indexOf(cut(1))), mag: text(6), res: text(6), avatars: cut(2), len: all.length };
+};
 const swing = (p, src = "Attack") => world.afterEvents.playerSwingStart.fire({ player: p, swingSource: src });
 // 左鍵：按下會揮動；真的按住時，看到感應方塊後才會回報「開始挖」，放開時回報「取消挖」。
 const held = new Map();
@@ -63,13 +70,13 @@ test("場地對稱、出生點不被擋", () => {
 test("HUD 欄位與產生器一致", () => {
   const src = fs.readFileSync(new URL("../tools/generate.py", import.meta.url), "utf8").match(/FIELDS = \[([\s\S]*?)\]\n/)[1];
   const total = [...src.matchAll(/", (\d)\)/g)].reduce((s, m) => s + +m[1], 0);
-  assert.equal(L.HUD_OFF.length - 6, total);
-  assert.equal(L.encodeHud({ hp: 7.5, enemyHp: 150, score: 0, enemyScore: 4, time: 90, slot: 0, mag: 20, reserve: 100, avatar: 0, enemyAvatar: 1 }), "MCHUD:1" + "__8150" + "04" + "1:30" + "0" + "_20100" + "01");
+  assert.equal(total, 50);
+  assert.equal(L.encodeHud({ hp: 7.5, enemyHp: 150, score: 0, enemyScore: 4, time: 90, slot: 0, mag: 20, reserve: 100, avatar: 0, enemyAvatar: 1 }), "mch:on:" + "x008x150" + "§f8||§f150" + "§f0§f4" + "§f1:30" + "a" + "§f20|§f100" + "ab");
 });
 
 test("完整 1v1：連射、換彈、擊倒、五小局獲勝、回原位", async () => {
   const [a, b] = await begin(); await untilLive(a);
-  assert.deepEqual(hud(a), { on: "1", hp: 150, enemy: 150, sc: "0:0", time: hud(a).time, slot: "0", mag: "20", res: "100", len: 22 });
+  assert.deepEqual(hud(a), { hp: 150, enemy: 150, sc: "0:0", time: hud(a).time, slot: "0", mag: "20", res: "100", avatars: "aa", len: 7 + 50 });
   assert.equal(a.mode, "Survival"); assert.ok(a.hidden.has("Hotbar")); assert.equal(a.props["mch:armed"], true, "第三人稱持槍姿勢");
   assert.ok(Math.abs(a.speed - 0.1 * 1.3 * 0.9) < 1e-3);
   // 左鍵點一下 = 剛好一發，而且感應方塊會清掉
@@ -94,7 +101,7 @@ test("完整 1v1：連射、換彈、擊倒、五小局獲勝、回原位", asyn
     await hold(a, false); await step(9); a.bar = ""; a.perms.Movement = false; await step(52);
   }
   assert.equal(a.mode, "Survival"); assert.deepEqual(a.location, { x: 0, y: 64, z: 0 }); assert.equal(a.container.getItem(0), undefined);
-  assert.equal(hud(a).on, "0"); assert.equal(a.perms.Movement, true); assert.ok(b.messages.at(-1).includes("5 : 0"));
+  assert.equal(a.title, L.HUD_OFF); assert.equal(a.perms.Movement, true); assert.ok(b.messages.at(-1).includes("5 : 0"));
 });
 test("時間到：血量相同時隨機一人得分", async () => {
   const [a] = await begin(); await untilLive(a); a.bar = "";
@@ -157,16 +164,27 @@ test("拳頭二段跳與炸彈跳", async () => {
   assert.equal(bomb.isValid, false); assert.equal(a.knocks.length, 1); assert.ok(a.knocks[0].v > 0.8); assert.equal(b.knocks.length, 0); assert.equal(hud(a).hp, 150);
   const n = S.dimension.spawned.length; swing(a); await step(2); assert.equal(S.dimension.spawned.length, n, "冷卻中"); await quit(a);
 });
-test("介面：每個元件都自己讀標題、自己決定顯示，不依賴其他元件", () => {
-  const read = (p) => JSON.parse(fs.readFileSync(new URL("../packs/RP/" + p, import.meta.url), "utf8")); let n = 0;
+test("介面：照參考範例的結構，欄位切得正確、每張圖都存在", async () => {
+  const ui = PACK("ui/hud_screen.json"), title = bytes(L.encodeHud({ hp: 68, enemyHp: 150, score: 1, enemyScore: 0, time: 72, slot: 2, mag: 18, reserve: 80, avatar: 0, enemyAvatar: 1 }));
+  const texts = []; let pictures = 0;
   const walk = (c) => {
-    assert.ok(!c.property_bag); if (["image", "label"].includes(c.type)) {
-      n++; assert.equal(c.bindings[0].binding_name, "#hud_title_text_string"); assert.equal(c.bindings[1].target_property_name, "#visible");
-      for (const b of c.bindings) assert.ok(!b.source_control_name);
-    } else assert.ok(!c.bindings, "容器不能隱藏");
+    for (const b of (c.bindings ?? [])) {
+      assert.ok(!b.source_control_name); if (!b.source_property_name) { assert.equal(b.binding_type, "global"); continue; }
+      const m = /'%\.(\d+)s'.*'%\.(\d+)s'/.exec(b.source_property_name); if (!m) continue;
+      const part = title.slice(+m[2], +m[1]); assert.match(part, /[a-z]/, "純數字會被引擎當成算式");
+      if (b.target_property_name === "#text") texts.push(part.replaceAll("|", "").slice(3));
+      if (b.target_property_name === "#texture") { pictures++; assert.ok(c.property_bag["#texture_file_system"]); const file = /'(textures[^']*)'/.exec(b.source_property_name)[1] + part; assert.ok(fs.existsSync(new URL(`../packs/RP/${file}.png`, import.meta.url)), file); }
+    }
     (c.controls ?? []).forEach((k) => walk(Object.values(k)[0]));
   };
-  walk(read("ui/mch_hud.json").main); assert.ok(n >= 18, n);
+  walk(ui.mch_hud); assert.deepEqual(texts, ["68", "18", "80", "68", "1", "1:12", "150", "0"]); assert.equal(pictures, 6);
+  assert.ok(!L.HUD_OFF.includes("mch:on:"));
+});
+test("開鏡訊號：玩家先算成變數，槍再讀變數", () => {
+  const gun = fs.readFileSync(new URL("../packs/RP/attachables/mch_rifle.entity.json", import.meta.url), "utf8") + fs.readFileSync(new URL("../packs/RP/animations/mch_rifle.animation.json", import.meta.url), "utf8");
+  assert.ok(!gun.includes("q.property")); const s = PACK("entity/player.entity.json")["minecraft:client_entity"].description.scripts;
+  const used = new Set([...gun.matchAll(/owning_entity->v\.(\w+)/g)].map((m) => m[1])); assert.ok(used.has("mch_is_aiming"));
+  for (const v of used) { assert.ok(s.initialize.includes(`v.${v} = 0.0;`), v); assert.ok(s.pre_animation.includes(`v.${v} = q.property('mch:${v.slice(7)}');`), v); }
 });
 test("步槍動畫：沒有 - this、名稱正常、scale 三個數值、三軸同一條時間軸", () => {
   const text = fs.readFileSync(new URL("../packs/RP/animations/mch_rifle.animation.json", import.meta.url), "utf8"); assert.ok(!/\bthis\b/.test(text));

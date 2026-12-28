@@ -134,7 +134,7 @@ def magazine_cubes(s):
 
 
 FP, TP = 1 / 36, 1 / 52
-EYE = 1.62 * 16 / .9375              # the camera, in model pixels; confirmed with the owner's screenshot
+EYE = 27.44                         # the camera, in model pixels; measured from both ring sights in the owner's screenshot
 GUN_POS = [5.6, -9.2, 16.0]         # right, up, forward from the eye (model pixels)
 GUN_ROT = [7, -5]                  # muzzle up, muzzle towards the centre
 
@@ -223,22 +223,48 @@ def turn_mix(a, b, f):
             math.degrees(math.atan2(2 * (w*z + x*y), 1 - 2 * (y*y + z*z)))]
 
 
-def steady(rows, turning, step=.05, blur=1):
-    """Resample key poses so x, y and z always share one path and one clock.
+def turned(e, p):
+    """Point p after turning by e (degrees), in the same order as the game: x, then y, then z."""
+    x, y, z = p
+    for (i, j), v in zip((("y", "z"), ("z", "x"), ("x", "y")), e):
+        s, c, d = math.sin(math.radians(v)), math.cos(math.radians(v)), {"x": x, "y": y, "z": z}
+        d[i], d[j] = d[i] * c - d[j] * s, d[i] * s + d[j] * c
+        x, y, z = d["x"], d["y"], d["z"]
+    return x, y, z
 
-    Interpolating the axes separately makes big combined turns wobble, and straight lines between keys make
-    every key a visible jolt. So: mix whole poses, sample every `step` seconds, then round off the corners."""
-    end = rows[-1][0]; count = round(end / step)
-    def pose(at):
-        at = max(0, min(end, at))
+
+def steady(pos, rot, points, blur=.05, tol=.03):
+    """Key frames whose in-between frames stay on the intended path (idea: steady() in the owner's reference models.py).
+
+    The game interpolates x, y and z separately, so a big combined turn wobbles, most of all far from the pivot.
+    The true path is computed 120 times a second with whole poses, corners rounded off over `blur` seconds. Then
+    frames are dropped only while every watched point stays within `tol` pixels of that path. Position and
+    rotation always share one list of times. Returns (time, position, rotation) rows."""
+    end = max(rows[-1][0] for rows in (pos, rot)); count = round(end * 120)
+    def pose(rows, at, turning):
         i = next((k for k in range(1, len(rows)) if rows[k][0] >= at - 1e-9), len(rows) - 1)
         (t0, *a), (t1, *b) = rows[i - 1], rows[i]
-        f = (at - t0) / (t1 - t0)
+        f = min(1, max(0, (at - t0) / (t1 - t0)))
         return turn_mix(a, b, f) if turning else [p + (q - p) * f for p, q in zip(a, b)]
-    path = [pose(k * step) for k in range(count + 1)]
-    for _ in range(blur):
-        path = [path[0]] + [[(path[k-1][i] + 2 * path[k][i] + path[k+1][i]) / 4 for i in range(3)] for k in range(1, count)] + [path[-1]]
-    return [(round(k * step, 4), *p) for k, p in enumerate(path)]
+    def soft(rows, at, turning):
+        w = min(blur, at, end - at)
+        if w < 1e-6: return pose(rows, at, turning)
+        parts = [(4 - abs(k), pose(rows, at + w * k / 4, turning)) for k in range(-3, 4)]
+        return [sum(n * p[i] for n, p in parts) / 16 for i in range(3)]
+    path = [(end * k / count, soft(pos, end * k / count, False), soft(rot, end * k / count, True)) for k in range(count + 1)]
+    where = lambda p, e: [[q + m for q, m in zip(turned(e, point), p)] for point in points]
+    true = [where(p, e) for _, p, e in path]
+    def ok(a, b):
+        for i in range(a + 1, b):
+            u = (i - a) / (b - a); mid = lambda n: [x + (y - x) * u for x, y in zip(path[a][n], path[b][n])]
+            if any(math.dist(p, q) > tol for p, q in zip(where(mid(1), mid(2)), true[i])): return False
+        return True
+    keep, a = [0], 0
+    while a < count:
+        b = a + 1
+        while b < count and ok(a, b + 1): b += 1
+        keep.append(b); a = b
+    return [path[i] for i in keep]
 
 
 # Key poses (seconds, x, y, z), right-handed view. Turning: x = muzzle up, y = muzzle right, z = roll.
@@ -270,27 +296,33 @@ def hand_work():
     """Reload, inspection, draw and recoil of the rifle, timed from the owner's screen recording."""
     bones_of = {"rig": ["fp_rig"], "gun": ["fp_gun"], "hand": ["fp_sup_right", "fp_sup_left"],
                 "old": ["fp_mag"], "new": ["fp_new_right", "fp_new_left"]}
-    def anim(plan, clock, strength="", **smooth):
+    watch = {"rig": [(0, 5, 22), (0, 3, -12)], "gun": [(0, 5, 22), (0, 3, -12)]}      # muzzle and butt
+    def anim(plan, clock, strength="", **how):
         bones, length = {}, 0
         cell = lambda v, flip: 0 if abs(v) < .0005 else f"{v:.3f}{' * v.s' if flip else ''}{strength}" if flip or strength else round(v, 3)
-        for name, rows in plan.items():
-            part, channel = name.split("_")
-            if channel == "shown":                                  # switch within one frame, three numbers each
-                keys = {}
-                for i, (at, v) in enumerate(rows):
-                    if i: keys[f"{at - .001:.3f}"] = [rows[i - 1][1]] * 3
-                    keys[f"{at:.3f}"] = [v] * 3
-                channel = "scale"
-            else:
+        for part in dict.fromkeys(name.split("_")[0] for name in plan):
+            pos, rot, shown = (plan.get(f"{part}_{c}") for c in ("position", "rotation", "shown"))
+            made = {}
+            if pos or rot:
+                still = [(0, 0, 0, 0), ((pos or rot)[-1][0], 0, 0, 0)]
+                rows = steady(pos or still, rot or still, watch.get(part, [(0, 0, 5), (3, 3, 0)]), **how)
                 length = max(length, rows[-1][0])
-                flips = (True, False, False) if channel == "position" else (False, True, True)
-                keys = {f"{at:.3f}": [cell(v, m) for v, m in zip(p, flips)] for at, *p in steady(rows, channel == "rotation", **smooth)}
-            for b in bones_of[part]: bones.setdefault(b, {})[channel] = keys
+                if pos: made["position"] = {f"{at:.4f}": [cell(v, m) for v, m in zip(p, (True, False, False))] for at, p, _ in rows}
+                if rot: made["rotation"] = {f"{at:.4f}": [cell(v, m) for v, m in zip(e, (False, True, True))] for at, _, e in rows}
+            if shown:                                               # switch within one frame, three numbers each
+                made["scale"] = {}
+                for i, (at, v) in enumerate(shown):
+                    if i: made["scale"][f"{at - .001:.4f}"] = [shown[i - 1][1]] * 3
+                    made["scale"][f"{at:.4f}"] = [v] * 3
+            for b in bones_of[part]: bones[b] = made
         return {"loop": "hold_on_last_frame", "animation_length": length, "anim_time_update": clock, "bones": bones}
-    return {"animation.mch.rifle.fire": anim(FIRE, "v.kick_t", " * v.k", step=.01, blur=0),
+    return {"animation.mch.rifle.fire": anim(FIRE, "v.kick_t", " * v.k", blur=0),
             "animation.mch.rifle.draw": anim(DRAW, "v.draw_t"),
             "animation.mch.rifle.reload": anim(RELOAD, "v.work_t"),
             "animation.mch.rifle.inspect": anim(INSPECT, "v.work_t")}
+
+
+SHARED = ("aiming", "reloading", "inspecting", "sliding", "armed", "shot", "left_hand", "pos_x", "pos_y", "pos_z")
 
 
 def player_client():
@@ -308,6 +340,9 @@ def player_client():
     away = "!v.is_first_person && !v.map_face_icon && q.is_alive"
     desc["animations"].update({"mch_hold": "animation.mch.player.hold", "mch_slide": "animation.mch.player.slide"})
     desc["scripts"]["animate"] += [{"mch_slide": f"{away} && {P('sliding')}"}, {"mch_hold": f"{away} && {P('armed')}"}]
+    # For the rifle: an attachable can read its owner's variables (the vanilla spear does), so publish the state as variables.
+    desc["scripts"]["initialize"] += [f"v.mch_is_{n} = 0.0;" for n in SHARED]
+    desc["scripts"]["pre_animation"] += [f"v.mch_is_{n} = {P(n)};" for n in SHARED]
     out(RP / "entity/player.entity.json", d)
     look = "math.clamp(q.target_x_rotation, -60.0, 60.0) - q.is_sneaking * (1.0 - v.mch_slide) * 28.0 + v.mch_slide * 40.0"
     turned = "math.clamp(q.target_y_rotation, -50.0, 50.0)"
@@ -332,7 +367,7 @@ def player_client():
 
 
 def rifle_client():
-    P = lambda n: f"c.owning_entity->q.property('mch:{n}')"
+    P = lambda n: f"c.owning_entity->v.mch_is_{n}"
     # Aiming puts the ring sights exactly on the screen centre: x 0, sight height = eye height.
     sight = (GRIP_V - SIGHT_V) * FP
     ads = [-GUN_POS[0], -GUN_POS[1] - sight, (1337 - GRIP_U) * FP - GUN_POS[2]]   # eye just behind the butt
@@ -370,7 +405,7 @@ def rifle_client():
                            "reload": "animation.mch.rifle.reload", "inspect": "animation.mch.rifle.inspect",
                            "fire": "animation.mch.rifle.fire", "draw": "animation.mch.rifle.draw"},
             "scripts": {
-                "initialize": ["v.aim = 0.0;", "v.kick_t = 1.0;", "v.shot = 0.0;", "v.k = 1.0;", "v.draw_t = 0.0;", "v.slide = 0.0;", "v.work_t = 0.0;", "v.s = 1.0;",
+                "initialize": ["v.aim = 0.0;", "v.kick_t = 1.0;", "v.shot = 0.0;", "v.k = 1.0;", "v.draw_t = 0.0;", "v.wait = 0.0;", "v.slide = 0.0;", "v.work_t = 0.0;", "v.s = 1.0;",
                                "v.hand = 0.0;", "v.px = 0.0;", "v.py = 0.0;", "v.pz = 0.0;"],
                 "pre_animation": [
                     f"v.hand = {P('left_hand')};", f"v.px = {P('pos_x')};", f"v.py = {P('pos_y')};", f"v.pz = {P('pos_z')};",
@@ -379,7 +414,8 @@ def rifle_client():
                     f"v.work_t = ({P('reloading')} || {P('inspecting')}) ? v.work_t + q.delta_time : 0.0;",
                     f"v.kick_t = v.shot == {P('shot')} ? v.kick_t + q.delta_time : 0.0;", f"v.shot = {P('shot')};",   # restarts with every bullet
                     "v.k = 1.0 - v.aim * 0.65;",
-                    f"v.draw_t = {P('armed')} ? v.draw_t + q.delta_time : 0.0;"],
+                    f"v.wait = {P('armed')} ? 0.0 : v.wait + q.delta_time;",            # out of sight until the draw starts, but never for long
+                    f"v.draw_t = {P('armed')} || v.wait > 0.4 ? v.draw_t + q.delta_time : 0.0;"],
                 "animate": [{"first_person": "c.is_first_person"}, {"third_person": "!c.is_first_person"},
                             {"fire": "c.is_first_person && v.kick_t < 0.1"}, {"draw": "c.is_first_person && v.draw_t < 0.55"},
                             {"reload": f"c.is_first_person && {P('reloading')}"},
@@ -654,8 +690,8 @@ def hud_art():
         t = hp / MAX_HP; c = hp_color(t)
         bar = pill((360, 46), 7, c, t)
         bar.alpha_composite(heart(16, (*(round(x * .74) for x in c), 255) if t > .97 else (255, 255, 255, 110)), (324, 15))
-        bar.save(UI / f"hp_{hp:_>3}.png", optimize=True)
-        pill((60, 10), 1, c, t).save(UI / f"mini_{hp:_>3}.png", optimize=True)
+        bar.save(UI / f"hp_x{hp:03}.png", optimize=True)
+        pill((60, 10), 1, c, t).save(UI / f"mini_x{hp:03}.png", optimize=True)
     gradient((145, 88), (0xFF, 0xD8, 0x00, 255), (0x5C, 0x55, 0x35, 255), 12).save(UI / "card.png", optimize=True)
     timer = gradient((158, 78), (0x7B, 0x75, 0x7A, 255), (0x37, 0x37, 0x39, 255), 12)
     ss = 4; g = Image.new("RGBA", (18 * ss, 32 * ss), (0, 0, 0, 0)); d = ImageDraw.Draw(g)
@@ -665,8 +701,8 @@ def hud_art():
     d.line(s((15, 4), (15, 10), (10, 16), (15, 22), (15, 28)), fill="white", width=int(2.5 * ss), joint="curve")
     d.polygon(s((5, 9), (13, 9), (9, 15)), fill="white"); d.polygon(s((4, 28), (14, 28), (9, 21)), fill="white")
     timer.alpha_composite(g.resize((18, 32), Image.LANCZOS), (22, 23)); timer.save(UI / "timer.png", optimize=True)
-    for i in range(4): hotbar(i).save(UI / f"hotbar_{i}.png", optimize=True)
-    for i, a in enumerate(AVATARS): avatar(*a).save(UI / f"avatar_{i}.png", optimize=True)
+    for i in range(4): hotbar(i).save(UI / f"hotbar_{'abcd'[i]}.png", optimize=True)
+    for i, a in enumerate(AVATARS): avatar(*a).save(UI / f"avatar_{'abcd'[i]}.png", optimize=True)
     for item, name in (("assault_rifle", "rifle"), ("fists", "fists"), ("bomb", "bomb")):
         ic = icon_image(name); n = max(ic.size)
         sq = Image.new("RGBA", (n, n), (0, 0, 0, 0)); sq.alpha_composite(ic, ((n - ic.width) // 2, (n - ic.height) // 2))
@@ -679,83 +715,68 @@ def hud_art():
 
 
 # ---------------------------------------------------------------- HUD layout (JSON UI)
-# The script sends one fixed-width ASCII title; must match FIELDS in scripts/hud.js.
-PREFIX = "MCHUD:"
-FIELDS = [("on", 1), ("hpA", 3), ("hpB", 3), ("scA", 1), ("scB", 1), ("time", 4),
-          ("sel", 1), ("mag", 3), ("res", 3), ("avA", 1), ("avB", 1)]
+# The script sends one fixed-width title (encodeHud in scripts/logic.js, same order; widths in bytes, a section sign is 2).
+# Structure and rules follow the owner's working reference pack: everything lives in hud_screen.json, texts carry a
+# colour code and "|" filling, picture names contain a letter, one slice per value, and comparisons test letters.
+PREFIX, LIVE = "mch:", "mch:on:"
+FIELDS = [("barA", 4), ("barB", 4), ("hpA", 6), ("hpB", 6), ("scA", 4), ("scB", 4), ("time", 7),
+          ("sel", 1), ("mag", 6), ("res", 6), ("avA", 1), ("avB", 1)]
+TITLE = "#hud_title_text_string"
 
 
 def field(name):
-    at = len(PREFIX)
+    at = len(LIVE)
     for n, w in FIELDS:
-        if n == name: return f"(('%.{at + w}s' * #hud_title_text_string) - ('%.{at}s' * #hud_title_text_string))"
+        if n == name: return f"(('%.{at + w}s' * {TITLE}) - ('%.{at}s' * {TITLE}))"
         at += w
     raise KeyError(name)
 
 
+def bind(expr, target):
+    return [{"binding_name": TITLE, "binding_type": "global"},
+            {"binding_type": "view", "source_property_name": expr, "target_property_name": target}]
+
+
 def hud_layout():
-    # One proven pattern only: each control binds the title itself, and decides itself whether it is shown.
-    view = lambda src, dst: {"binding_type": "view", "source_property_name": src, "target_property_name": dst}
-    def live(*more, also=None):
-        shown = f"(not ((#hud_title_text_string - '{PREFIX}1') = #hud_title_text_string))"
-        if also: shown = f"({shown} and {also})"
-        return [{"binding_name": "#hud_title_text_string"}, view(shown, "#visible"), *more]
     at = lambda a, off, size, layer: {"anchor_from": a, "anchor_to": a, "offset": off, "size": size, "layer": layer}
-
-    def image(tex, where, dyn=None):
-        c = {"type": "image", **where, "texture": tex, "bindings": live()}
-        if dyn: c.update(texture="#texture", bindings=live(view(f"('{tex}' + {field(dyn)})", "#texture")))
-        return c
-
-    def label(dyn, where, align="center", scale=1.0, color=(1, 1, 1), shadow=False, ):
-        where = dict(where)
-        c = {"type": "label", **where, "text": "#text", "text_alignment": align, "color": list(color), "shadow": shadow,
-             "font_scale_factor": scale, "font_type": "smooth",
-             "bindings": live(view(f"({field(dyn)} - '_')", "#text"))}
-        return c
-
     T = "textures/ui/mch/"
-
-    def card(side):
-        return {"type": "panel", "size": [66, 40], "controls": [
-            {"bg": image(T + "card", at("center", [0, 0], ["100%", "100%"], 1))},
-            {"bar": image(T + "mini_", at("top_left", [5, 5], [32, 6], 2), "hp" + side)},
-            {"avatar": image(T + "avatar_", at("bottom_left", [5, -5], [16, 16], 2), "av" + side)},
-            {"hp": label("hp" + side, at("bottom_left", [22, -8], [20, 9], 2), "left", .9)},
-            {"score": label("sc" + side, at("right_middle", [-3, 0], [22, 20], 2), "center", 2.2)}]}
-
-    out(RP / "ui/mch_hud.json", {
-        "namespace": "mch_hud",
-        "main": {"type": "panel", "size": ["100%", "100%"], "layer": 20, "controls": [
-            {"content": {"type": "panel", "size": ["100%", "100%"], "controls": [
-                {"health": {"type": "panel", **at("bottom_left", [8, -8], [150, 19], 1), "controls": [
-                    {"bar": image(T + "hp_", at("center", [0, 0], ["100%", "100%"], 1), "hpA")},
-                    {"num": label("hpA", at("right_middle", [-17, 1], [40, 10], 2), "right", 1.1, shadow=True)}]}},
-                {"hotbar": {"type": "panel", **at("bottom_right", [-4, -4], [156, 78], 1), "controls": [
-                    {"bg": image(T + "hotbar_", at("center", [0, 0], ["100%", "100%"], 1), "sel")},
-                    # "slot 0" is tested as text ("s0"), never as a number
-                    *({f"name_{slot}": {"type": "label", **at("top_right", [-4, 16], ["default", "default"], 3), "text": f"hud.mch.{name}",
-                               "localize": True, "shadow": True, "font_scale_factor": 1.5, "color": [1, 1, 1],
-                               "bindings": live(also=f"(('s' + {field('sel')}) = 's{slot}')")}}
-                      for slot, name in ((0, "assault_rifle"), (2, "fists"), (3, "bomb"))),
-                    {"mag": label("mag", at("bottom_right", [-121, -4], [24, 14], 3), "right", 1.4, shadow=True)},
-                    {"res": label("res", at("bottom_right", [-104, -5], [16, 9], 3), "right", .85, shadow=True)}]}},
-                {"score": {"type": "stack_panel", "orientation": "horizontal", **at("top_middle", [0, 5], ["100%c", 40], 1), "controls": [
-                    {"me": card("A")}, {"gap1": {"type": "panel", "size": [8, 1]}},
-                    {"timer": {"type": "panel", "size": [72, 40], "controls": [
-                        {"bg": image(T + "timer", at("center", [0, 0], ["100%", 36], 1))},
-                        {"time": label("time", at("center", [11, 1], [48, 14], 2), "center", 1.6)}]}},
-                    {"gap2": {"type": "panel", "size": [8, 1]}}, {"enemy": card("B")}]}}]}}]}})
-    out(RP / "ui/_ui_defs.json", {"ui_defs": ["ui/mch_hud.json"]})
+    image = lambda tex, where: {"type": "image", **where, "texture": T + tex}
+    # "#texture_file_system" lets a texture whose name is put together at run time be found in this pack
+    dynamic = lambda tex, where, dyn: {"type": "image", **where, "texture": "#texture", "property_bag": {"#texture_file_system": "InUserPackage"},
+                                       "bindings": bind(f"('{T}{tex}' + {field(dyn)})", "#texture")}
+    label = lambda dyn, where, align="center", scale=1.0, shadow=False: {
+        "type": "label", **where, "text": "#text", "text_alignment": align, "color": [1, 1, 1], "shadow": shadow,
+        "font_scale_factor": scale, "bindings": bind(f"({field(dyn)} - '|')", "#text")}
+    card = lambda side: {"type": "panel", "size": [66, 40], "controls": [
+        {"bg": image("card", at("center", [0, 0], ["100%", "100%"], 1))},
+        {"bar": dynamic("mini_", at("top_left", [5, 5], [32, 6], 2), "bar" + side)},
+        {"avatar": dynamic("avatar_", at("bottom_left", [5, -5], [16, 16], 2), "av" + side)},
+        {"hp": label("hp" + side, at("bottom_left", [22, -8], [20, 9], 2), "left", .9)},
+        {"score": label("sc" + side, at("right_middle", [-3, 0], [22, 20], 2), "center", 2.2)}]}
+    names = [{f"name_{slot}": {"type": "label", **at("top_right", [-4, 16], ["default", "default"], 3), "text": f"hud.mch.{name}", "localize": True,
+                               "shadow": True, "font_scale_factor": 1.5, "color": [1, 1, 1], "bindings": bind(f"({field('sel')} = '{slot}')", "#visible")}}
+             for slot, name in (("a", "assault_rifle"), ("c", "fists"), ("d", "bomb"))]
+    # Our data travels in a title; keep that title from being drawn, and leave everyone else's titles alone.
+    free = {"binding_type": "view", "source_property_name": f"((#text - '{PREFIX}') = #text)", "target_property_name": "#visible"}
     out(RP / "ui/hud_screen.json", {
-        "namespace": "hud",
-        # Our data travels in a title; keep it from being drawn as a normal title.
-        "hud_title_text": {"bindings": [
-            {"binding_name": "#hud_title_text_string"},
-            {"binding_type": "view", "target_property_name": "#visible",
-             "source_property_name": f"((#hud_title_text_string - '{PREFIX}') = #hud_title_text_string)"}]},
-        "root_panel": {"modifications": [{"array_name": "controls", "operation": "insert_front",
-                                          "value": [{"mch_hud@mch_hud.main": {}}]}]}})
+        "mch_hud": {"type": "panel", "size": ["100%", "100%"], "layer": 8, "bindings": bind(f"(not (({TITLE} - '{LIVE}') = {TITLE}))", "#visible"), "controls": [
+            {"health": {"type": "panel", **at("bottom_left", [8, -8], [150, 19], 1), "controls": [
+                {"bar": dynamic("hp_", at("center", [0, 0], ["100%", "100%"], 1), "barA")},
+                {"num": label("hpA", at("right_middle", [-17, 1], [40, 10], 2), "right", 1.1, True)}]}},
+            {"hotbar": {"type": "panel", **at("bottom_right", [-4, -4], [156, 78], 1), "controls": [
+                {"bg": dynamic("hotbar_", at("center", [0, 0], ["100%", "100%"], 1), "sel")}, *names,
+                {"mag": label("mag", at("bottom_right", [-121, -4], [24, 14], 3), "right", 1.4, True)},
+                {"res": label("res", at("bottom_right", [-104, -5], [16, 9], 3), "right", .85, True)}]}},
+            {"score": {"type": "stack_panel", "orientation": "horizontal", **at("top_middle", [0, 5], ["100%c", 40], 1), "controls": [
+                {"me": card("A")}, {"gap1": {"type": "panel", "size": [8, 1]}},
+                {"timer": {"type": "panel", "size": [72, 40], "controls": [
+                    {"bg": image("timer", at("center", [0, 0], ["100%", 36], 1))},
+                    {"time": label("time", at("center", [11, 1], [48, 14], 2), "center", 1.6)}]}},
+                {"gap2": {"type": "panel", "size": [8, 1]}}, {"enemy": card("B")}]}}]},
+        "root_panel": {"modifications": [{"array_name": "controls", "operation": "insert_front", "value": [{"mch_hud@hud.mch_hud": {}}]}]},
+        "hud_title_text/title_frame/title": {"modifications": [{"array_name": "bindings", "operation": "insert_back", "value": [free]}]},
+        "hud_title_text/title_frame/title_background": {"bindings": [
+            {"binding_name": TITLE, "binding_name_override": "#text", "binding_type": "global"}, free]}})
 
 
 # ---------------------------------------------------------------- manifests, texts, player
