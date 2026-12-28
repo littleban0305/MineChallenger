@@ -1,5 +1,6 @@
 import { ActionFormData, ModalFormData } from "@minecraft/server-ui";
 import { InputMode, system } from "@minecraft/server";
+import { VERSION } from "./version.js";
 
 /** 附加包能偵測到的按鈕。hold = 能知道何時放開。 */
 export const BUTTONS = {
@@ -104,7 +105,7 @@ export async function openMenu(player, game) {
     playing ? ["離開比賽", () => game.stop("比賽已結束")] : ["開始 1v1", () => game.startDuel(player)],
     ...(playing ? [] : [["單人練習", () => game.startPractice(player)]]),
   ];
-  const form = new ActionFormData().title("我的挑戰者 MineChallenger");
+  const form = new ActionFormData().title(`我的挑戰者 MineChallenger v${VERSION}`);
   entries.forEach(([label]) => form.button(label));
   const r = await show(form, player);
   if (!r.canceled) await entries[r.selection][1]();

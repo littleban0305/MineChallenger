@@ -9,7 +9,8 @@ from PIL import Image, ImageDraw
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 BP, RP = ROOT / "packs/BP", ROOT / "packs/RP"
-VERSION = [0, 1, 1]
+VERSION_TEXT = (ROOT / "VERSION").read_text().strip()      # changed only by tools/release.py
+VERSION = [int(n) for n in VERSION_TEXT.split(".")]
 ENGINE = [1, 26, 70]
 
 
@@ -537,7 +538,7 @@ def meta():
            "bps": "b7f0c6de-8c0b-4d0f-9a1c-6e5d4c3b2a03", "rp": "f2a9d9b4-7e64-4c1b-8f6a-9b8a7c6d5e04",
            "rpr": "3d4c5b6a-1f2e-4d3c-9b0a-8f7e6d5c4b05"}
     head = lambda u: {"name": "pack.name", "description": "pack.description", "uuid": u, "version": VERSION, "min_engine_version": ENGINE}
-    m = {"authors": ["littleban0305"], "generated_with": {"minechallenger": ["0.1.1"]}}
+    m = {"authors": ["littleban0305"], "generated_with": {"minechallenger": [VERSION_TEXT]}}
     out(BP / "manifest.json", {"format_version": 2, "header": head(ids["bp"]), "metadata": {**m, "product_type": "addon"},
         "modules": [{"type": "data", "uuid": ids["bpd"], "version": VERSION},
                     {"type": "script", "language": "javascript", "entry": "scripts/main.js", "uuid": ids["bps"], "version": VERSION}],
@@ -547,9 +548,10 @@ def meta():
     out(RP / "manifest.json", {"format_version": 2, "header": head(ids["rp"]), "metadata": {**m, "product_type": "addon"},
         "modules": [{"type": "resources", "uuid": ids["rpr"], "version": VERSION}],
         "dependencies": [{"uuid": ids["bp"], "version": VERSION}]})
-    texts = {"pack.name": "我的挑戰者 MineChallenger", "pack.description": "第一人稱 1v1 對戰：突擊步槍、滑鏟與斜坡跳"}
+    texts = {"pack.name": f"我的挑戰者 MineChallenger v{VERSION_TEXT}", "pack.description": "第一人稱 1v1 對戰：突擊步槍、滑鏟與斜坡跳"}
     game = {"item.mch:assault_rifle": "突擊步槍", "hud.mch.assault_rifle": "突擊步槍", "item.mch:unused_ammo": "（內部使用）",
             "tile.mch:tile.name": "場地方塊", "tile.mch:slope.name": "斜坡", "entity.mch:dummy.name": "練習靶"}
+    (BP / "scripts/version.js").write_text(f'// 由 tools/generate.py 產生\nexport const VERSION = "{VERSION_TEXT}";\n', encoding="utf-8")
     for pack, t in ((BP, texts), (RP, {**texts, **game})):
         for lang in ("en_US", "zh_TW", "zh_CN"):
             p = pack / f"texts/{lang}.lang"; p.parent.mkdir(parents=True, exist_ok=True)
