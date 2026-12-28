@@ -9,7 +9,7 @@ from PIL import Image, ImageDraw
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 BP, RP = ROOT / "packs/BP", ROOT / "packs/RP"
-VERSION = [0, 1, 0]
+VERSION = [0, 1, 1]
 ENGINE = [1, 26, 70]
 
 
@@ -287,7 +287,7 @@ def dummy():
         "description": {"identifier": "mch:dummy", "is_summonable": True, "is_spawnable": False},
         "components": {"minecraft:type_family": {"family": ["mch_dummy", "inanimate"]},
             "minecraft:health": {"value": 20, "max": 20}, "minecraft:collision_box": {"width": .6, "height": 1.8},
-            "minecraft:physics": {}, "minecraft:pushable": {"is_pushable": False, "is_pushable_by_piston": False},
+            "minecraft:physics": {},   # no pushable_by_* component: it stays in place
             "minecraft:knockback_resistance": {"value": 1.0}, "minecraft:persistent": {},
             "minecraft:nameable": {"always_show": True, "allow_name_tag_renaming": False}}}})
     out(RP / "entity/mch_dummy.entity.json", {"format_version": "1.26.70", "minecraft:client_entity": {"description": {
@@ -537,7 +537,7 @@ def meta():
            "bps": "b7f0c6de-8c0b-4d0f-9a1c-6e5d4c3b2a03", "rp": "f2a9d9b4-7e64-4c1b-8f6a-9b8a7c6d5e04",
            "rpr": "3d4c5b6a-1f2e-4d3c-9b0a-8f7e6d5c4b05"}
     head = lambda u: {"name": "pack.name", "description": "pack.description", "uuid": u, "version": VERSION, "min_engine_version": ENGINE}
-    m = {"authors": ["littleban0305"], "generated_with": {"minechallenger": ["0.1.0"]}}
+    m = {"authors": ["littleban0305"], "generated_with": {"minechallenger": ["0.1.1"]}}
     out(BP / "manifest.json", {"format_version": 2, "header": head(ids["bp"]), "metadata": {**m, "product_type": "addon"},
         "modules": [{"type": "data", "uuid": ids["bpd"], "version": VERSION},
                     {"type": "script", "language": "javascript", "entry": "scripts/main.js", "uuid": ids["bps"], "version": VERSION}],
