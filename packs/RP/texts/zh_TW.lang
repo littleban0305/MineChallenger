@@ -1,7 +1,12 @@
-pack.name=我的挑戰者 MineChallenger v0.1.2
+pack.name=我的挑戰者 MineChallenger v0.1.3
 pack.description=第一人稱 1v1 對戰：突擊步槍、滑鏟與斜坡跳
 item.mch:assault_rifle=突擊步槍
 hud.mch.assault_rifle=突擊步槍
+item.mch:fists=拳頭
+hud.mch.fists=拳頭
+item.mch:bomb=炸彈
+hud.mch.bomb=炸彈
+entity.mch:bomb.name=炸彈
 item.mch:unused_ammo=（內部使用）
 tile.mch:tile.name=場地方塊
 tile.mch:slope.name=斜坡

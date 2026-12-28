@@ -1,8 +1,8 @@
-import { world, system, GameMode, InputButton, InputPermissionCategory, EntitySwingSource, CommandPermissionLevel, CustomCommandStatus, Player } from "@minecraft/server";
-import { MATCH, RIFLE } from "./config.js";
+import { world, system, GameMode, InputButton, InputPermissionCategory, EntitySwingSource, CommandPermissionLevel, CustomCommandStatus, ButtonState, Player } from "@minecraft/server";
+import { MATCH, RIFLE, BOMB, LOADOUT } from "./config.js";
 import { roundWinner } from "./logic.js";
 import { Fighter, buttonEvent } from "./fighter.js";
-import { openMenu, forget } from "./settings.js";
+import { openMenu, forget, SWAP_HELP } from "./settings.js";
 import { ensureArena, spawnPoint } from "./arena.js";
 
 const RETURN_KEY = "mch:return";
@@ -61,12 +61,13 @@ class Game {
         players.filter((p) => p.isValid).forEach(sendHome);
         return tell("§e有玩家離開了，比賽取消。");
       }
-      const match = { practice, arena, fighters: players.map((p, i) => new Fighter(p, i)) };
+      const match = { practice, arena, bombs: [], fighters: players.map((p, i) => new Fighter(p, i)) };
       match.sides = practice ? [match.fighters[0], new Dummy(spawnPoint(arena, 1))] : match.fighters;
       this.match = match;
       match.fighters.forEach((f) => f.enter());
       this.startRound();
       if (practice) tell("§a單人練習：靶子倒下後會自動恢復。輸入 /mch:menu 可以離開或調整設定。");
+      tell(`§7${SWAP_HELP}`);
     } catch (e) {
       console.error(`[MineChallenger] ${e}\n${e?.stack ?? ""}`);
       if (this.match) this.stop();
@@ -81,6 +82,7 @@ class Game {
     const m = this.match;
     if (!m) return;
     this.match = undefined;
+    this.clearBombs(m);
     for (const f of m.fighters) {
       if (!f.valid) continue;
       try { f.leave(); } catch (e) { console.warn(`[MineChallenger] ${e}`); }
@@ -96,6 +98,7 @@ class Game {
     m.phase = "countdown";
     m.phaseEnd = system.currentTick + MATCH.countdownSeconds * 20;
     m.time = MATCH.roundSeconds;
+    this.clearBombs(m);
     m.fighters.forEach((f, i) => {
       const s = spawnPoint(m.arena, i);
       f.player.teleport(s.location, { dimension: s.dimension, rotation: s.rotation });
@@ -137,7 +140,7 @@ class Game {
       else {
         m.phase = "live";
         m.liveStart = now;
-        m.fighters.forEach((f) => { setFrozen(f.player, false); f.attack.reset(); f.singleShots = 0; });
+        m.fighters.forEach((f) => { setFrozen(f.player, false); f.shotQueued = false; });
         this.announce("§l開始！");
       }
     } else if (m.phase === "roundEnd" && now >= m.phaseEnd) {
@@ -152,6 +155,27 @@ class Game {
     });
   }
 
+  clearBombs(m) {
+    for (const b of m.bombs) if (b.entity.isValid) b.entity.remove();
+    m.bombs = [];
+  }
+
+  /** 炸彈落地、停下或時間到就爆炸。 */
+  tickBombs(m) {
+    m.bombs = m.bombs.filter((b) => {
+      if (!b.entity.isValid) return false;
+      const age = system.currentTick - b.born, v = b.entity.getVelocity();
+      const landed = age >= 2 && (b.entity.isOnGround || Math.hypot(v.x, v.y, v.z) < 0.05);
+      if (!landed && age < BOMB.fuseTicks) return true;
+      const at = b.entity.location, dim = b.entity.dimension;
+      b.entity.remove();
+      try { dim.spawnParticle("minecraft:large_explosion", at); } catch { /* 該處未載入 */ }
+      dim.playSound("random.explode", at, { volume: 0.8 });
+      b.owner.blast(at);
+      return false;
+    });
+  }
+
   tickLive(m) {
     const now = system.currentTick;
     const bodies = m.sides.map((s) => ({ ref: s, feet: (s.entity ?? s.player).location, stance: s.stance }));
@@ -160,9 +184,14 @@ class Game {
       f.updateReload();
       f.updateAim();
       f.updateMovement();
+      const bomb = f.updateBomb();
+      if (bomb) m.bombs.push(bomb);
+      if (m.practice && f.slideDistance !== undefined) this.announce(`滑鏟 ${f.slideDistance.toFixed(1)} 格`);
+      f.slideDistance = undefined;
       const hit = f.updateFire(bodies.filter((b) => b.ref !== f));
       if (hit) hits.push({ ...hit, from: f });
     }
+    this.tickBombs(m);
     // 雙方都算完才扣血，同一瞬間互相擊倒時才公平。
     for (const h of hits) {
       h.target.health = Math.max(0, h.target.health - h.damage);
@@ -196,10 +225,10 @@ function hasForeignItems(player) {
   const c = player.getComponent("minecraft:inventory")?.container;
   for (let i = 0; c && i < c.size; i++) {
     const item = c.getItem(i);
-    if (item && item.typeId !== RIFLE.item) return true;
+    if (item && !LOADOUT.includes(item.typeId)) return true;
   }
   const eq = player.getComponent("minecraft:equippable");
-  return ["Head", "Chest", "Legs", "Feet", "Offhand"].some((s) => { const i = eq?.getEquipment(s); return i && i.typeId !== RIFLE.item; });
+  return ["Head", "Chest", "Legs", "Feet", "Offhand"].some((s) => { const i = eq?.getEquipment(s); return i && !LOADOUT.includes(i.typeId); });
 }
 
 function setFrozen(player, frozen) {
@@ -234,10 +263,14 @@ const pressFor = (player, button) => {
 const SHOOT_SWINGS = [EntitySwingSource.Attack, EntitySwingSource.Mine, EntitySwingSource.None];
 world.afterEvents.playerSwingStart.subscribe((e) => { if (SHOOT_SWINGS.includes(e.swingSource)) pressFor(e.player, "attack"); });
 world.afterEvents.playerButtonInput.subscribe((e) => {
+  if (e.button === InputButton.Jump) {
+    if (e.newButtonState === ButtonState.Pressed && game.match?.phase === "live") game.fighter(e.player)?.jump();
+    return;
+  }
   const [button, pressed] = buttonEvent(e);
   if (pressed) pressFor(e.player, button);
   else game.fighter(e.player)?.release(button);
-}, { buttons: [InputButton.Sneak] });
+}, { buttons: [InputButton.Sneak, InputButton.Jump] });
 world.afterEvents.itemStartUse.subscribe((e) => {
   const f = game.fighter(e.source);
   if (f) f.useStartedAt = system.currentTick;
@@ -256,13 +289,20 @@ world.afterEvents.itemUse.subscribe((e) => {
 for (const signal of [world.afterEvents.itemReleaseUse, world.afterEvents.itemStopUse])
   signal.subscribe((e) => game.fighter(e.source)?.release("use"));
 
+// 數字鍵 5～9：用切換事件即時處理。沒有在比賽時，按 9 也能開選單（從第 8 格捲過去的不算）。
+world.afterEvents.playerHotbarSelectedSlotChange.subscribe((e) => {
+  const f = game.fighter(e.player), slot = e.newSlotSelected;
+  if (f ? slot > 3 && f.extraSlot(slot) === "menu" : slot === 8 && e.previousSlotSelected !== 7 && !e.itemStack && !game.starting)
+    openMenu(e.player, game).catch((err) => console.error(err));
+});
+
 // 比賽中所有原版傷害都不算，血量只由槍決定。
 world.beforeEvents.entityHurt.subscribe((e) => {
   if (e.hurtEntity.typeId === DUMMY || game.isPlaying(e.hurtEntity)) e.cancel = true;
 });
 // 按丟棄鍵掉在地上的槍直接收走（槍會自動補回手上）。
 world.afterEvents.entitySpawn.subscribe((e) => {
-  if (e.entity.isValid && e.entity.typeId === "minecraft:item" && e.entity.getComponent("minecraft:item")?.itemStack.typeId === RIFLE.item) e.entity.remove();
+  if (e.entity.isValid && e.entity.typeId === "minecraft:item" && LOADOUT.includes(e.entity.getComponent("minecraft:item")?.itemStack.typeId ?? "")) e.entity.remove();
 });
 // 比賽途中斷線的玩家，下次進來時送回原位。
 world.afterEvents.playerSpawn.subscribe((e) => {

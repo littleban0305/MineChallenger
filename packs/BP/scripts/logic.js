@@ -58,33 +58,13 @@ export function roundWinner(a, b, timeUp, random = Math.random) {
   return random() < 0.5 ? 0 : 1;
 }
 
-/**
- * 把「只有按下、沒有放開」的攻擊鍵變成連射狀態。
- * 基岩版不會告訴附加包左鍵何時放開，只會在每次揮動時通知一次；
- * 瞄準方塊時按住則會一直收到揮動通知。
- *  - 點一下：開始連射；隔一會兒再點：停止
- *  - 揮動持續不斷：視為按住，通知停止後就停火
- */
-export class AttackTrigger {
-  static GAP = 8;
-  active = false;
-  held = false;
-  last = -Infinity;
-  swing(tick) {
-    const gap = tick - this.last;
-    this.last = tick;
-    if (!this.active) {
-      if (gap > 1) [this.active, this.held] = [true, false];
-    } else if (gap > AttackTrigger.GAP) this.active = false;
-    else if (gap > 1) this.held = true;
-  }
-  update(tick) {
-    if (this.active && this.held && tick - this.last > AttackTrigger.GAP) this.active = false;
-    return this.active;
-  }
-  reset() {
-    this.active = this.held = false;
-  }
+/** 炸彈爆炸時對自己的推力；離爆點越近越強，超出範圍回傳 undefined。 */
+export function blastPush(bomb, body, cfg) {
+  const d = { x: body.x - bomb.x, y: body.y - bomb.y, z: body.z - bomb.z }, dist = Math.hypot(d.x, d.y, d.z);
+  if (dist > cfg.radius) return undefined;
+  const k = 1 - 0.6 * (dist / cfg.radius), flat = Math.hypot(d.x, d.z) || 1;
+  const side = Math.min(1, Math.hypot(d.x, d.z) / 1.5) * cfg.pushSide * k; // 正上方時只往上
+  return { x: (d.x / flat) * side, z: (d.z / flat) * side, y: cfg.pushUp * k };
 }
 
 const pad = (v, n) => String(Math.max(0, Math.ceil(v))).slice(-n).padStart(n, "0");
@@ -95,6 +75,6 @@ export const clockText = (seconds) => `${Math.floor(seconds / 60)}:${pad(seconds
 export function encodeHud(h) {
   const cap = (v) => blank(Math.min(Math.max(0, Math.ceil(v)), MATCH.maxHealth), 3);
   return "MCHUD:1" + cap(h.hp) + cap(h.enemyHp) + pad(Math.min(h.score, 9), 1) + pad(Math.min(h.enemyScore, 9), 1) +
-    clockText(Math.ceil(h.time)) + h.slot + blank(h.mag, 3) + blank(h.reserve, 3) + (h.gun ? "1" : "0") + h.avatar + h.enemyAvatar;
+    clockText(Math.ceil(h.time)) + h.slot + blank(h.mag, 3) + blank(h.reserve, 3) + h.sight + h.avatar + h.enemyAvatar;
 }
 export const HUD_OFF = "MCHUD:0" + "0".repeat(22);

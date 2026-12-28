@@ -4,6 +4,12 @@
   "texture_data": {
     "mch_assault_rifle": {
       "textures": "textures/items/mch/assault_rifle"
+    },
+    "mch_fists": {
+      "textures": "textures/items/mch/fists"
+    },
+    "mch_bomb": {
+      "textures": "textures/items/mch/bomb"
     }
   }
 }

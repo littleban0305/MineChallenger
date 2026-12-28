@@ -7,14 +7,15 @@
         "fp_gun": {
           "position": [
             "math.lerp(v.hand ? -11.2 : 0.0, -5.6, v.aim) + v.px * (1.0 - v.aim)",
-            "v.aim * 1.9777777777777779 + v.py * (1.0 - v.aim) - v.reload * 1.6",
+            "v.aim * 1.9777777777777779 + v.py * (1.0 - v.aim) - v.reload * 1.6 - v.slide * 1.2",
             "v.aim * -5 + v.pz * (1.0 - v.aim) - v.kick * 0.7"
           ],
           "rotation": [
             "7 * (1.0 - v.aim) + v.kick * 1.2 - v.reload * 14.0",
             "(v.hand ? 5 : -5) * (1.0 - v.aim)",
-            "v.reload * (v.hand ? -12.0 : 12.0)"
-          ]
+            "(v.reload * 12.0 + v.slide * 24.0) * (v.hand ? -1.0 : 1.0)"
+          ],
+          "scale": "v.aim > 0.6 ? 0.0 : 1.0"
         },
         "fp_mag": {
           "position": [

@@ -1,4 +1,4 @@
-import { ActionFormData, ModalFormData } from "@minecraft/server-ui";
+import { ActionFormData, MessageFormData, ModalFormData } from "@minecraft/server-ui";
 import { InputMode, system } from "@minecraft/server";
 import { VERSION } from "./version.js";
 
@@ -16,23 +16,25 @@ export const BUTTONS = {
 };
 export const ACTIONS = { fire: "射擊", aim: "開鏡", reload: "換彈", slide: "滑鏟", menu: "開啟設定" };
 const DEVICES = { auto: "自動偵測", keyboard: "鍵盤滑鼠", gamepad: "手把" };
-const TAP_FIRE = { toggle: "點一下開始連射，再點一下停止", single: "點一下射一發" };
 
+const FORMAT = 2; // 預設按鍵改過時加一，舊的按鍵設定會換成新的預設
 const DEFAULTS = {
+  format: FORMAT,
   device: "auto",
-  tapFire: "toggle",
   avatar: 0,
   binds: {
-    keyboard: { fire: "attack", aim: "use", reload: "drop", slide: "sneak", menu: "key9" },
-    gamepad: { fire: "attack", aim: "use", reload: "drop", slide: "sneak", menu: "none" },
+    keyboard: { fire: "use", aim: "attack", reload: "drop", slide: "sneak", menu: "key9" },
+    gamepad: { fire: "use", aim: "attack", reload: "drop", slide: "sneak", menu: "none" },
   },
   view: { left: false, x: 0, y: 0, z: 0, fov: 0 }, // fov 0 = 使用遊戲本身的設定
 };
 const KEY = "mch:settings";
 const cache = new Map();
+const openMenus = new Set();
 
 export function merge(saved) {
-  const s = saved ?? {};
+  const s = { ...saved };
+  if (s.format !== FORMAT) [s.format, s.binds] = [FORMAT, undefined];
   return {
     ...DEFAULTS, ...s,
     binds: {
@@ -96,12 +98,19 @@ async function show(form, player) {
 }
 
 export async function openMenu(player, game) {
+  if (openMenus.has(player.id)) return; // 已經開著，避免重複跳出
+  openMenus.add(player.id);
+  try { await menu(player, game); } finally { openMenus.delete(player.id); }
+}
+
+async function menu(player, game) {
   const playing = game.isPlaying(player);
   const entries = [
     ["按鍵：鍵盤滑鼠", () => bindForm(player, "keyboard")],
     ["按鍵：手把", () => bindForm(player, "gamepad")],
     ["持槍視角", () => viewForm(player)],
     ["裝置與頭像", () => generalForm(player)],
+    ["操作說明（第一次請先看）", () => helpForm(player)],
     playing ? ["離開比賽", () => game.stop("比賽已結束")] : ["開始 1v1", () => game.startDuel(player)],
     ...(playing ? [] : [["單人練習", () => game.startPractice(player)]]),
   ];
@@ -109,6 +118,18 @@ export async function openMenu(player, game) {
   entries.forEach(([label]) => form.button(label));
   const r = await show(form, player);
   if (!r.canceled) await entries[r.selection][1]();
+}
+
+/** 射擊用「使用鍵」：只有它能知道按住與放開。實體左右鍵請在麥塊的設定裡對調。 */
+export const SWAP_HELP =
+  "想用滑鼠左鍵射擊，請先在麥塊的「設定 → 鍵盤與滑鼠」對調兩個按鍵：\n" +
+  "・使用物品／放置方塊 → 滑鼠左鍵\n・攻擊／破壞 → 滑鼠右鍵\n\n" +
+  "對調後：左鍵點一下單發、按住連射；右鍵點一下開鏡，再點一下關鏡。\n沒有對調時，左右鍵的功能相反。手把同理。";
+
+async function helpForm(player) {
+  const form = new MessageFormData().title("操作說明").button1("知道了").button2("關閉")
+    .body(SWAP_HELP + "\n\n蹲下鍵：滑鏟\n丟棄鍵：換彈\n第 3 格拳頭：在空中再按一次跳躍\n第 4 格炸彈：往腳邊丟，把自己炸飛");
+  await show(form, player);
 }
 
 async function bindForm(player, device) {
@@ -144,14 +165,13 @@ async function viewForm(player) {
 }
 
 async function generalForm(player) {
-  const s = getSettings(player), devices = Object.keys(DEVICES), taps = Object.keys(TAP_FIRE);
+  const s = getSettings(player), devices = Object.keys(DEVICES);
   const form = new ModalFormData().title("裝置與頭像")
     .dropdown("使用的裝置", Object.values(DEVICES), { defaultValueIndex: devices.indexOf(s.device) })
-    .dropdown("用攻擊鍵射擊時", Object.values(TAP_FIRE), { defaultValueIndex: taps.indexOf(s.tapFire) })
     .dropdown("分數條頭像", ["頭像 1", "頭像 2", "頭像 3", "頭像 4"], { defaultValueIndex: s.avatar });
   const r = await show(form, player);
   if (r.canceled) return;
-  const [d, t, avatar] = r.formValues;
-  save(player, { ...s, device: devices[d], tapFire: taps[t], avatar });
+  const [d, avatar] = r.formValues;
+  save(player, { ...s, device: devices[d], avatar });
   player.sendMessage("§a設定已儲存。");
 }

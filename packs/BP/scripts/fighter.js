@@ -1,7 +1,7 @@
 // 一位玩家在比賽中的狀態：輸入、武器、移動、畫面。
 import { system, ButtonState, InputButton, HudElement, HudVisibility, ItemStack, EquipmentSlot, EasingType } from "@minecraft/server";
-import { RIFLE, MOVE, MATCH, SLOPE_BLOCK } from "./config.js";
-import { AttackTrigger, damageAt, spread, rayHitsBody, slideSpeed, encodeHud, HUD_OFF } from "./logic.js";
+import { RIFLE, MOVE, MATCH, FISTS, BOMB, LOADOUT, SLOPE_BLOCK } from "./config.js";
+import { damageAt, spread, rayHitsBody, slideSpeed, encodeHud, blastPush, HUD_OFF } from "./logic.js";
 import { getSettings, actionFor, applyView, BUTTONS } from "./settings.js";
 
 const RELOAD_TICKS = Math.ceil(RIFLE.reloadSeconds * 20 - 1e-6), DRAW_TICKS = Math.round(RIFLE.drawSeconds * 20);
@@ -14,7 +14,9 @@ export class Fighter {
     this.player = player;
     this.index = index;
     this.score = 0;
-    this.attack = new AttackTrigger();
+    this.lastSwing = -Infinity;
+    this.extraAt = -Infinity;
+    this.extraSlotNo = undefined;
     this.down = new Set(); //     目前按住的（可偵測放開的）按鈕
     this.toggles = new Set(); //  用「點一下」切換的動作，例如把開鏡綁在 Q
     this.slot = 0;
@@ -30,13 +32,17 @@ export class Fighter {
     this.reloadEnd = 0;
     this.readyAt = system.currentTick + DRAW_TICKS;
     this.nextShot = 0;
-    this.singleShots = 0;
+    this.shotQueued = false; //  剛按下，先保證射一發
+    this.fireHeldSince = undefined;
     this.slide = undefined;
+    this.slideWanted = 0;
     this.slideReadyAt = 0;
     this.lastSlope = undefined;
     this.wasGrounded = true;
-    this.attack.reset();
     this.toggles.clear();
+    this.airTicks = 0;
+    this.doubleJumped = false;
+    this.bombReadyAt = 0;
   }
 
   get valid() { return this.player.isValid; }
@@ -46,7 +52,7 @@ export class Fighter {
   // ------------------------------------------------------------ 進出場
   enter() {
     const p = this.player;
-    this.giveRifle();
+    this.giveLoadout();
     p.selectedSlotIndex = 0;
     p.onScreenDisplay.setHudVisibility(HudVisibility.Hide, HIDDEN_HUD);
     applyView(p);
@@ -56,38 +62,46 @@ export class Fighter {
   leave() {
     const p = this.player;
     if (!p.isValid) return;
-    for (const k of ["aiming", "reloading", "firing"]) p.setProperty(`mch:${k}`, false);
+    for (const k of ["aiming", "reloading", "firing", "sliding"]) p.setProperty(`mch:${k}`, false);
     p.onScreenDisplay.setTitle(HUD_OFF, { fadeInDuration: 0, stayDuration: 1, fadeOutDuration: 0 });
     p.onScreenDisplay.resetHudElementsVisibility();
     p.getComponent("minecraft:movement")?.resetToDefaultValue();
     p.camera.setFov();
     p.playAnimation("animation.mch.player.aim", { controller: "mch.pose", stopExpression: "1", blendOutTime: 0 });
-    this.clearRifles();
+    this.clearLoadout();
   }
 
   inventory() { return this.player.getComponent("minecraft:inventory")?.container; }
 
-  clearRifles(keepSlot = -1) {
+  clearLoadout() {
     const c = this.inventory();
-    for (let i = 0; c && i < c.size; i++) if (i !== keepSlot && c.getItem(i)?.typeId === RIFLE.item) c.setItem(i);
+    for (let i = 0; c && i < c.size; i++) if (LOADOUT.includes(c.getItem(i)?.typeId ?? "")) c.setItem(i);
     const eq = this.player.getComponent("minecraft:equippable");
-    if (eq?.getEquipment(EquipmentSlot.Offhand)?.typeId === RIFLE.item) eq.setEquipment(EquipmentSlot.Offhand);
+    if (LOADOUT.includes(eq?.getEquipment(EquipmentSlot.Offhand)?.typeId ?? "")) eq.setEquipment(EquipmentSlot.Offhand);
   }
 
-  giveRifle() { this.inventory()?.setItem(0, new ItemStack(RIFLE.item, 1)); }
+  giveLoadout() {
+    LOADOUT.forEach((id, i) => id && this.inventory()?.setItem(i, new ItemStack(id, 1)));
+  }
 
   // ------------------------------------------------------------ 輸入
   press(button) {
+    if (button === "attack") {
+      // 瞄著方塊按住攻擊鍵會連續收到揮動，只把第一次當成按下。
+      const gap = system.currentTick - this.lastSwing;
+      this.lastSwing = system.currentTick;
+      if (gap <= 6) return undefined;
+    }
     const action = actionFor(this.player, button);
     if (!action) return undefined;
     if (BUTTONS[button].hold) this.down.add(button);
     else if (action === "aim") this.toggles.has("aim") ? this.toggles.delete("aim") : this.toggles.add("aim");
-    else if (action === "fire") {
-      if (getSettings(this.player).tapFire === "single") this.singleShots = 1;
-      else this.attack.swing(system.currentTick);
+    if (action === "fire") {
+      this.shotQueued = true;
+      if (LOADOUT[this.slot] === BOMB.item) this.bombWanted = true;
     }
     if (action === "reload") this.startReload();
-    if (action === "slide") this.startSlide();
+    if (action === "slide") this.slideWanted = system.currentTick + MOVE.slideBufferTicks;
     return action;
   }
 
@@ -103,10 +117,18 @@ export class Fighter {
     const now = this.player.selectedSlotIndex;
     if (now === this.slot) return undefined;
     if (now <= 3) return void this.selectSlot(now);
+    return this.extraSlot(now);
+  }
+
+  /** 選到 5～9 號格。遊戲事件與每 tick 檢查都會呼叫，同一次只處理一遍。 */
+  extraSlot(now) {
+    const tick = system.currentTick, repeat = now === this.extraSlotNo && tick - this.extraAt <= 3;
+    [this.extraAt, this.extraSlotNo] = [tick, now];
+    this.player.selectedSlotIndex = this.slot; // 每次都拉回來，避免客戶端停在第 9 格而收不到下一次按鍵
+    if (repeat) return undefined;
     // 滾輪從第 4 格往下或第 1 格往上時，要在四格之間循環。
     if (this.slot === 3 && now === 4) return void this.selectSlot(0);
     if (this.slot === 0 && now === 8 && actionFor(this.player, "key9") === undefined) return void this.selectSlot(3);
-    this.player.selectedSlotIndex = this.slot;
     return this.press(`key${now + 1}`);
   }
 
@@ -114,17 +136,18 @@ export class Fighter {
     this.slot = i;
     this.player.selectedSlotIndex = i;
     this.reloadEnd = 0;
-    this.attack.reset();
+    this.shotQueued = this.bombWanted = false;
     this.toggles.clear();
     this.down.delete("use"); // 換手上的東西會中斷「使用」，而且不一定有放開通知
     this.readyAt = system.currentTick + DRAW_TICKS;
   }
 
-  /** 第一格的槍不見了 = 玩家按了丟棄鍵。把槍補回來並觸發對應動作。 */
+  /** 手上的武器不見了 = 玩家按了丟棄鍵。補回來並觸發對應動作。 */
   updateLoadout() {
-    if (this.inventory()?.getItem(0)?.typeId === RIFLE.item) return undefined;
-    this.clearRifles();
-    this.giveRifle();
+    const c = this.inventory();
+    if (!c || LOADOUT.every((id, i) => !id || c.getItem(i)?.typeId === id)) return undefined;
+    this.clearLoadout();
+    this.giveLoadout();
     this.down.delete("use");
     return this.press("drop");
   }
@@ -150,10 +173,14 @@ export class Fighter {
   /** 這個 tick 要不要開槍；回傳命中結果（可能為空）。targets: [{ feet, stance, ref }] */
   updateFire(targets) {
     const now = system.currentTick;
-    const auto = this.attack.update(now) || this.isHolding("fire");
-    this.triggerHeld = this.hasGun && (auto || this.singleShots > 0);
-    if (!this.triggerHeld || this.reloading || now < this.readyAt || now < this.nextShot) return undefined;
-    this.singleShots = 0;
+    const held = this.isHolding("fire");
+    this.fireHeldSince = held ? (this.fireHeldSince ?? now) : undefined;
+    const auto = held && now - this.fireHeldSince >= RIFLE.holdTicks; // 點一下是單發，按住才連射
+    this.triggerHeld = this.hasGun && (auto || this.shotQueued);
+    if (!this.hasGun) this.shotQueued = false;
+    if (!this.triggerHeld || now < this.nextShot) return undefined;
+    this.shotQueued = false;
+    if (this.reloading || now < this.readyAt) return undefined;
     if (this.mag <= 0) {
       this.startReload();
       return undefined;
@@ -186,17 +213,57 @@ export class Fighter {
     return best;
   }
 
+  /** 丟炸彈，回傳新的炸彈（交給 Bombs 管理）。 */
+  updateBomb() {
+    const now = system.currentTick, wanted = this.bombWanted;
+    this.bombWanted = false;
+    if (!wanted || now < this.readyAt || LOADOUT[this.slot] !== BOMB.item) return undefined;
+    if (now < this.bombReadyAt) {
+      this.player.onScreenDisplay.setActionBar(`§e炸彈準備中 ${((this.bombReadyAt - now) / 20).toFixed(1)}`);
+      return undefined;
+    }
+    this.bombReadyAt = now + BOMB.cooldownTicks;
+    const p = this.player, from = p.getHeadLocation(), d = p.getViewDirection(), v = p.getVelocity(), s = BOMB.throwSpeed;
+    const entity = p.dimension.spawnEntity(BOMB.entity, { x: from.x + d.x * 0.4, y: from.y - 0.3 + d.y * 0.4, z: from.z + d.z * 0.4 });
+    entity.applyImpulse({ x: d.x * s + v.x, y: d.y * s, z: d.z * s + v.z });
+    return { entity, owner: this, born: now };
+  }
+
+  /** 炸彈跳：只推動丟炸彈的人自己。 */
+  blast(at) {
+    const l = this.player.location, push = blastPush(at, { x: l.x, y: l.y + 0.9, z: l.z }, BOMB);
+    if (!push) return;
+    const v = this.player.getVelocity();
+    if (this.slide) this.endSlide();
+    this.lastSlope = undefined;
+    this.player.applyKnockback({ x: v.x + push.x, z: v.z + push.z }, push.y);
+  }
+
   // ------------------------------------------------------------ 移動
+  /** 拳頭二段跳：拿著拳頭時，離地後再按一次跳躍；落地後才能再用。 */
+  jump() {
+    const p = this.player;
+    if (LOADOUT[this.slot] !== FISTS.item || this.doubleJumped || p.isOnGround || this.airTicks < FISTS.minAirTicks) return;
+    this.doubleJumped = true;
+    const v = p.getVelocity(), speed = Math.hypot(v.x, v.z), k = speed > 0.05 ? Math.max(speed, FISTS.jumpForward) / speed : 0;
+    p.applyKnockback({ x: v.x * k, z: v.z * k }, FISTS.jumpUp);
+    p.dimension.playSound("mob.enderdragon.flap", p.location, { volume: 0.5, pitch: 1.6 });
+  }
+
   startSlide() {
     const p = this.player, now = system.currentTick;
     if (this.slide || now < this.slideReadyAt || !p.isOnGround) return;
+    this.slideWanted = 0;
     const v = p.getVelocity(), speed = Math.hypot(v.x, v.z), look = p.getViewDirection(), flat = Math.hypot(look.x, look.z) || 1;
     // 往移動方向滑；站著不動時往面前滑。
     const dir = speed > 0.05 ? { x: v.x / speed, z: v.z / speed } : { x: look.x / flat, z: look.z / flat };
-    this.slide = { dir, tick: 0 };
+    this.slide = { dir, tick: 0, from: { ...p.location } };
+    p.dimension.playSound("mob.ravager.step", p.location, { volume: 0.8, pitch: 1.5 });
   }
 
   endSlide() {
+    const a = this.slide.from, b = this.player.location;
+    this.slideDistance = Math.hypot(b.x - a.x, b.z - a.z); // 練習模式會顯示，方便調整手感
     this.slide = undefined;
     this.slideReadyAt = system.currentTick + MOVE.slide.cooldownTicks;
   }
@@ -212,11 +279,19 @@ export class Fighter {
       if (this.slide) this.endSlide();
     } else if (jumped && this.slide) this.endSlide(); // 滑鏟中跳起，保留衝刺的速度
     if (grounded) this.noteSlope(v, now);
+    this.airTicks = grounded ? 0 : this.airTicks + 1;
+    if (grounded) this.doubleJumped = false;
+    if (now <= this.slideWanted) this.startSlide();
     this.wasGrounded = grounded;
 
     if (this.slide) {
       const s = slideSpeed(this.slide.tick), { dir } = this.slide;
       p.applyKnockback({ x: dir.x * s, z: dir.z * s }, grounded ? 0 : Math.min(v.y, 0));
+      // 遊戲沒有把速度完整套用時（例如蹲下減速），用推力補足差額。
+      const along = v.x * dir.x + v.z * dir.z;
+      if (this.slide.tick >= 2 && along < s * 0.6) p.applyImpulse({ x: dir.x * (s - along), y: 0, z: dir.z * (s - along) });
+      const { x, y, z } = p.location;
+      try { p.dimension.spawnParticle("minecraft:basic_smoke_particle", { x: x - dir.x * 0.4, y: y + 0.1, z: z - dir.z * 0.4 }); } catch { /* 該處未載入 */ }
       if (++this.slide.tick >= MOVE.slide.ticks) this.endSlide();
     }
 
@@ -257,7 +332,7 @@ export class Fighter {
   applyFov(force = false) {
     const own = getSettings(this.player).view.fov, base = own || DEFAULT_FOV;
     const zoomed = (2 * Math.atan(Math.tan((base * Math.PI) / 360) / RIFLE.aimZoom) * 180) / Math.PI;
-    const fov = this.aiming ? Math.max(30, zoomed) : own || undefined;
+    const fov = this.aiming ? Math.max(30, zoomed) : this.slide ? Math.min(110, base + MOVE.slideFov) : own || undefined;
     if (force) delete this.sent.fov;
     this.once("fov", fov ?? "game", () =>
       this.player.camera.setFov(fov ? { fov, easeOptions: { easeTime: 0.1, easeType: EasingType.Linear } } : undefined));
@@ -273,6 +348,7 @@ export class Fighter {
     this.applyFov();
     this.once("reloading", this.reloading, () => p.setProperty("mch:reloading", this.reloading));
     const firing = !!this.triggerHeld && !this.reloading && this.mag > 0 && system.currentTick >= this.readyAt;
+    this.once("sliding", !!this.slide, () => p.setProperty("mch:sliding", !!this.slide));
     this.once("firing", firing, () => p.setProperty("mch:firing", firing));
   }
 
@@ -286,10 +362,17 @@ export class Fighter {
     });
   }
 
+  /** 開鏡畫面：0 沒有，1/2 右手（靜止／後座），3/4 左手。直接畫在螢幕正中央。 */
+  sightFrame() {
+    if (!this.aiming) return 0;
+    const kick = this.nextShot > system.currentTick ? 1 : 0;
+    return 1 + kick + (getSettings(this.player).view.left ? 2 : 0);
+  }
+
   updateHud(time, enemy) {
     const text = encodeHud({
       hp: this.health, enemyHp: enemy.health, score: this.score, enemyScore: enemy.score, time, slot: this.slot,
-      gun: this.hasGun, mag: this.mag, reserve: this.reserve, avatar: getSettings(this.player).avatar, enemyAvatar: enemy.avatar,
+      sight: this.sightFrame(), mag: this.mag, reserve: this.reserve, avatar: getSettings(this.player).avatar, enemyAvatar: enemy.avatar,
     });
     if (text === this.sentHud) return;
     this.sentHud = text;

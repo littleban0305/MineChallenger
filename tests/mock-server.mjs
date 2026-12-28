@@ -14,7 +14,8 @@ export const dimension = {
   setBlockPermutation(at, p) { this.blocks.set(`${at.x},${at.y},${at.z}`, p.id); },
   getBlock(at) { return { typeId: this.blocks.get(`${at.x},${at.y},${at.z}`) ?? "minecraft:air" }; },
   getBlockFromRay: () => undefined, playSound(id) { this.sounds.push(id); }, spawnParticle() {},
-  spawnEntity: (typeId, location) => ({ typeId, location: { ...location }, isValid: true, setRotation() {}, remove() { this.isValid = false; } }),
+  spawned: [],
+  spawnEntity: (typeId, location) => { const e = { typeId, location: { ...location }, isValid: true, setRotation() {}, dimension, v: { x: 0, y: 0, z: 0 }, isOnGround: false, applyImpulse(i) { this.v = i; }, getVelocity() { return this.v; }, remove() { this.isValid = false; } }; dimension.spawned.push(e); return e; },
 };
 export const world = { ...store(), afterEvents: signals(), beforeEvents: signals(), players: [], getAllPlayers: () => world.players, getDimension: () => dimension };
 let timers = [], every = [];
@@ -60,6 +61,7 @@ export class Player {
   getVelocity() { return this.velocity; }
   clearVelocity() {}
   applyKnockback(h, v) { this.knocks.push({ ...h, v }); }
+  applyImpulse(i) { this.impulses = (this.impulses ?? 0) + 1; }
   setProperty(k, v) { this.props[k] = v; }
   getGameMode() { return this.mode; }
   setGameMode(m) { this.mode = m; }

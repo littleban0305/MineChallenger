@@ -1,0 +1,20 @@
+{
+  "format_version": "1.26.70",
+  "minecraft:client_entity": {
+    "description": {
+      "identifier": "mch:bomb",
+      "materials": {
+        "default": "entity_alphatest"
+      },
+      "textures": {
+        "default": "textures/entity/mch/rifle"
+      },
+      "geometry": {
+        "default": "geometry.mch.thrown_bomb"
+      },
+      "render_controllers": [
+        "controller.render.default"
+      ]
+    }
+  }
+}
