@@ -23,6 +23,8 @@ export class Fighter {
     this.lastUse = -Infinity;
     this.useRepeats = false;
     this.inspectEnd = 0;
+    this.shots = 0;
+    this.equipAt = 0;
     this.extraAt = -Infinity;
     this.extraSlotNo = undefined;
     this.down = new Set(); //     目前按住的（可偵測放開的）按鈕
@@ -208,6 +210,7 @@ export class Fighter {
 
   selectSlot(i) {
     this.slot = i;
+    this.equipAt = system.currentTick + 2; // 換槍後等 2 tick 再播放掏槍、持槍動畫
     this.player.selectedSlotIndex = i;
     this.reloadEnd = 0;
     this.shotQueued = this.bombWanted = false;
@@ -260,6 +263,7 @@ export class Fighter {
       return undefined;
     }
     this.mag--;
+    this.shots = (this.shots + 1) % 10; // 每一發都讓槍重新播放後座
     this.nextShot = now + RIFLE.fireIntervalTicks;
     const hit = this.shoot(targets);
     if (this.mag === 0) this.startReload(); // 打空自動換彈
@@ -423,23 +427,18 @@ export class Fighter {
     this.once("reloading", this.reloading, () => p.setProperty("mch:reloading", this.reloading));
     const firing = !!this.triggerHeld && !this.reloading && this.mag > 0 && system.currentTick >= this.readyAt;
     if (this.inspectEnd && (this.aiming || this.reloading || this.triggerHeld || this.slide || !this.hasGun || system.currentTick >= this.inspectEnd)) this.inspectEnd = 0;
-    this.once("armed", this.hasGun, () => p.setProperty("mch:armed", this.hasGun)); // 第三人稱持槍姿勢
+    const armed = this.hasGun && system.currentTick >= this.equipAt;
+    this.once("armed", armed, () => p.setProperty("mch:armed", armed)); // 掏槍動畫與第三人稱持槍姿勢
+    this.once("shot", this.shots, () => p.setProperty("mch:shot", this.shots));
     this.once("inspecting", this.inspectEnd > 0, () => p.setProperty("mch:inspecting", this.inspectEnd > 0));
     this.once("sliding", !!this.slide, () => p.setProperty("mch:sliding", !!this.slide));
     this.once("firing", firing, () => p.setProperty("mch:firing", firing));
   }
 
-  /** 開鏡畫面：0 沒有，1/2 右手（靜止／後座），3/4 左手。直接畫在螢幕正中央。 */
-  sightFrame() {
-    if (!this.aiming) return 0;
-    const kick = this.nextShot > system.currentTick ? 1 : 0;
-    return 1 + kick + (getSettings(this.player).view.left ? 2 : 0);
-  }
-
   updateHud(time, enemy) {
     const text = encodeHud({
       hp: this.health, enemyHp: enemy.health, score: this.score, enemyScore: enemy.score, time, slot: this.slot,
-      sight: this.sightFrame(), mag: this.mag, reserve: this.reserve, avatar: getSettings(this.player).avatar, enemyAvatar: enemy.avatar,
+      mag: this.mag, reserve: this.reserve, avatar: getSettings(this.player).avatar, enemyAvatar: enemy.avatar,
     });
     const now = system.currentTick;
     if (text === this.sentHud && now - this.hudAt < 40) return; // 每 2 秒重送一次，避免漏掉

@@ -134,7 +134,7 @@ def magazine_cubes(s):
 
 
 FP, TP = 1 / 36, 1 / 52
-EYE = 24
+EYE = 1.62 * 16 / .9375              # the camera, in model pixels; confirmed with the owner's screenshot
 GUN_POS = [5.6, -9.2, 16.0]         # right, up, forward from the eye (model pixels)
 GUN_ROT = [7, -5]                  # muzzle up, muzzle towards the centre
 
@@ -169,7 +169,7 @@ HELD = [0, 2.4, 1.2]               # the spare magazine stands on top of the han
 def support(side, sx, grip):
     hand = [grip[0] + sx * HAND[0], grip[1] + HAND[1], grip[2] + HAND[2]]
     spare = move(magazine_cubes(FP), [hand[i] - MAG[i] + HELD[i] for i in range(3)])
-    return [{"name": f"fp_sup_{side}", "parent": "fp_gun", "pivot": hand, "cubes": arm([grip[0] + sx * 14.1, 4, 3], hand, 4.4)},
+    return [{"name": f"fp_sup_{side}", "parent": "fp_gun", "pivot": hand, "cubes": arm([grip[0] + sx * 14.1, EYE - 20, 3], hand, 4.4)},
             {"name": f"fp_new_{side}", "parent": f"fp_sup_{side}", "pivot": hand, "cubes": spare}]
 
 
@@ -177,6 +177,8 @@ def rifle_geometry():
     grip = [GUN_POS[0], EYE + GUN_POS[1], GUN_POS[2]]
     gun = move(rifle_cubes(FP), grip)
     mag = move(magazine_cubes(FP), grip)
+    behind = lambda c: GRIP_U - (c["origin"][2] + c["size"][2] / 2 - grip[2]) / FP > 990
+    stock, gun = [c for c in gun if behind(c)], [c for c in gun if not behind(c)]
     # Skeleton names match the player's, so the pose of the holder is inherited.
     bones = [
         {"name": "root", "pivot": [0, 0, 0]},
@@ -187,10 +189,11 @@ def rifle_geometry():
         {"name": "fp_view", "parent": "body", "pivot": [0, 24, 0]},
         {"name": "fp_rig", "parent": "fp_view", "pivot": grip},
         {"name": "fp_gun", "parent": "fp_rig", "pivot": grip, "cubes": gun},
+        {"name": "fp_stock", "parent": "fp_gun", "pivot": [grip[0], grip[1] + (GRIP_V - 60) * FP, grip[2] + (GRIP_U - 980) * FP], "cubes": stock},
         {"name": "fp_mag", "parent": "fp_gun", "pivot": grip, "cubes": mag},
         # Trigger arm at the grip, supporting arm at the handguard; mirrored for the left-handed view.
-        {"name": "fp_arms_right", "parent": "fp_gun", "pivot": grip, "cubes": arm([.6, 2, 3], [grip[0] - .4, grip[1] - 1.2, grip[2] + .4], 2.8)},
-        {"name": "fp_arms_left", "parent": "fp_gun", "pivot": grip, "cubes": arm([2 * grip[0] - .6, 2, 3], [grip[0] + .4, grip[1] - 1.2, grip[2] + .4], 2.8)},
+        {"name": "fp_arms_right", "parent": "fp_gun", "pivot": grip, "cubes": arm([.6, EYE - 22, 3], [grip[0] - .4, grip[1] - 1.2, grip[2] + .4], 2.8)},
+        {"name": "fp_arms_left", "parent": "fp_gun", "pivot": grip, "cubes": arm([2 * grip[0] - .6, EYE - 22, 3], [grip[0] + .4, grip[1] - 1.2, grip[2] + .4], 2.8)},
         *(bone for side, sx in (("right", -1), ("left", 1)) for bone in support(side, sx, grip)),
         {"name": "tp_gun", "parent": "rightItem", "pivot": [-6, 13, 0], "rotation": [-90, -180, 0],
          "cubes": move(rifle_cubes(TP) + magazine_cubes(TP), [-6, 13, 0])},
@@ -203,40 +206,91 @@ def rifle_geometry():
             "bones": bones}]}))
 
 
+def turn_mix(a, b, f):
+    """Shortest turn between two poses (degrees, x y z): all three axes move as one."""
+    def quat(e):
+        x, y, z = (math.radians(v) / 2 for v in e)
+        cx, sx, cy, sy, cz, sz = math.cos(x), math.sin(x), math.cos(y), math.sin(y), math.cos(z), math.sin(z)
+        return [cx*cy*cz + sx*sy*sz, sx*cy*cz - cx*sy*sz, cx*sy*cz + sx*cy*sz, cx*cy*sz - sx*sy*cz]
+    p, q = quat(a), quat(b)
+    d = sum(i * j for i, j in zip(p, q))
+    if d < 0: q, d = [-i for i in q], -d
+    g = math.acos(min(1, d))
+    u, v = (1 - f, f) if g < 1e-4 else (math.sin((1 - f) * g) / math.sin(g), math.sin(f * g) / math.sin(g))
+    w, x, y, z = (u * i + v * j for i, j in zip(p, q))
+    n = math.sqrt(w*w + x*x + y*y + z*z); w, x, y, z = w/n, x/n, y/n, z/n
+    return [math.degrees(math.atan2(2 * (w*x + y*z), 1 - 2 * (x*x + y*y))), math.degrees(math.asin(max(-1, min(1, 2 * (w*y - z*x))))),
+            math.degrees(math.atan2(2 * (w*z + x*y), 1 - 2 * (y*y + z*z)))]
+
+
+def steady(rows, turning, step=.05, blur=1):
+    """Resample key poses so x, y and z always share one path and one clock.
+
+    Interpolating the axes separately makes big combined turns wobble, and straight lines between keys make
+    every key a visible jolt. So: mix whole poses, sample every `step` seconds, then round off the corners."""
+    end = rows[-1][0]; count = round(end / step)
+    def pose(at):
+        at = max(0, min(end, at))
+        i = next((k for k in range(1, len(rows)) if rows[k][0] >= at - 1e-9), len(rows) - 1)
+        (t0, *a), (t1, *b) = rows[i - 1], rows[i]
+        f = (at - t0) / (t1 - t0)
+        return turn_mix(a, b, f) if turning else [p + (q - p) * f for p, q in zip(a, b)]
+    path = [pose(k * step) for k in range(count + 1)]
+    for _ in range(blur):
+        path = [path[0]] + [[(path[k-1][i] + 2 * path[k][i] + path[k+1][i]) / 4 for i in range(3)] for k in range(1, count)] + [path[-1]]
+    return [(round(k * step, 4), *p) for k, p in enumerate(path)]
+
+
+# Key poses (seconds, x, y, z), right-handed view. Turning: x = muzzle up, y = muzzle right, z = roll.
+SEAT = (MAG[0] + HAND[0], MAG[1] - HAND[1] - HELD[1], MAG[2] - HAND[2] - HELD[2])   # hand puts the magazine into the well
+NEAR = (SEAT[0] - 2.4, SEAT[1] - 3.2, SEAT[2])
+ZERO = (0, 0, 0)
+FIRE = {"rig_position": [(0, 0, 0, 0), (.02, 0, .12, -1.1), (.04, 0, .1, -.8), (.07, 0, .03, -.25), (.1, 0, 0, 0)],
+        "rig_rotation": [(0, 0, 0, 0), (.02, 2.2, .3, -.6), (.04, 1.6, .2, -.4), (.07, .5, 0, -.1), (.1, 0, 0, 0)]}
+DRAW = {"rig_position": [(0, 2, -12, -3), (.2, .8, -3.4, -1), (.4, 0, .5, 0), (.55, 0, 0, 0)],
+        "rig_rotation": [(0, -34, 14, -22), (.2, -8, 6, -8), (.4, 2, -1, 1), (.55, 0, 0, 0)]}
+RELOAD = {
+    "gun_position": [(0, *ZERO), (.2, -.6, 1.2, 1), (.4, -1.6, 1.8, 3), (.75, -1.6, 2, 3), (.95, -2.2, 2.2, 3), (1.1, -2, 1.8, 3), (1.35, -.6, .4, 1), (1.6, *ZERO)],
+    "gun_rotation": [(0, *ZERO), (.2, 6, -8, 16), (.4, 12, -20, 34), (.75, 13, -22, 36), (.95, 5, -32, 34), (1.1, 7, -28, 32), (1.35, 3, -8, 10), (1.6, *ZERO)],
+    "hand_position": [(0, *ZERO), (.15, -3, -5, -4), (.35, -5, -13, -8), (.5, -4.4, -9, -7), (.75, *NEAR), (.9, *SEAT), (1.1, *SEAT), (1.35, -1.2, -1.6, -1.6), (1.6, *ZERO)],
+    "hand_rotation": [(0, *ZERO), (.35, 14, 10, 0), (.75, 0, 6, 0), (.9, *ZERO), (1.6, *ZERO)],
+    "old_position": [(0, *ZERO), (.2, *ZERO), (.45, -1, -9, -1), (.7, *ZERO), (1.6, *ZERO)],
+    "new_rotation": [(0, *ZERO), (.35, 20, -20, 24), (.75, 8, 0, 8), (.9, *ZERO), (1.6, *ZERO)],
+    "old_shown": [(0, 1), (.4, 0), (1.0, 1)], "new_shown": [(0, 0), (.35, 1), (1.0, 0)]}
+INSPECT = {
+    "gun_position": [(0, *ZERO), (.3, -1.4, 1.6, 3), (.7, -1.2, 1.6, 3), (2.4, -1, 1.8, 3), (2.75, -1.4, 1.6, 3), (3.1, -.8, 1, 2), (3.5, -2.6, -.6, 5), (4.5, -2.6, -.4, 5), (5, *ZERO)],
+    "gun_rotation": [(0, *ZERO), (.3, 12, -20, 32), (.7, 12, -20, 32), (2.4, 11, -22, 34), (2.75, 12, -20, 32), (3.1, 6, -8, 0), (3.5, 16, -4, -62), (4.5, 18, -2, -68), (5, *ZERO)],
+    "hand_position": [(0, *ZERO), (.3, *SEAT), (.6, *SEAT), (.8, *NEAR), (1.1, -4.4, -4.6, -7), (2.2, -4.4, -4.2, -7), (2.4, *NEAR), (2.6, *SEAT), (2.9, *SEAT), (3.3, -3, -6, -5), (4.5, -3, -6, -5), (5, *ZERO)],
+    "hand_rotation": [(0, *ZERO), (.8, *ZERO), (1.1, 6, 14, 0), (2.2, 6, 14, 0), (2.4, *ZERO), (5, *ZERO)],
+    "new_rotation": [(0, *ZERO), (.8, *ZERO), (1.2, -10, 40, -18), (1.7, -10, -50, 14), (2.2, -4, 10, 0), (2.4, *ZERO), (5, *ZERO)],
+    "old_shown": [(0, 1), (.55, 0), (2.7, 1)], "new_shown": [(0, 0), (.55, 1), (2.7, 0)]}
+
+
 def hand_work():
-    """Reload and inspection, timed from the owner's screen recording. Times in seconds, values for the right-handed view."""
-    side = lambda v: f"{v} * v.s" if v else 0
-    keys = lambda rows: {f"{at:.2f}": [side(x), y, z] for at, x, y, z in rows}              # position: mirror left/right
-    turn = lambda rows: {f"{at:.2f}": [x, side(y), side(z)] for at, x, y, z in rows}         # rotation: mirror yaw and roll
-    # the hand carries the spare magazine into the magazine well
-    seat = (MAG[0] + HAND[0], MAG[1] - HAND[1] - HELD[1], MAG[2] - HAND[2] - HELD[2])
-    out_ = (seat[0] - 2.4, seat[1] - 3.2, seat[2])
-    def show(rows): return {f"{at:.2f}": [v] * 3 for at, v in rows}
-    def anim(length, gun_p, gun_r, sup_p, sup_r, mag, spare, drop, twist):
-        bones = {"fp_gun": {"position": keys(gun_p), "rotation": turn(gun_r)}, "fp_mag": {"scale": show(mag), "position": keys(drop)}}
-        for s in ("right", "left"):
-            bones[f"fp_sup_{s}"] = {"position": keys(sup_p), "rotation": turn(sup_r)}
-            bones[f"fp_new_{s}"] = {"scale": show(spare), "rotation": turn(twist)}
-        return {"loop": "hold_on_last_frame", "animation_length": length, "anim_time_update": "v.work_t", "bones": bones}
-    return {
-        "animation.mch.rifle.reload": anim(1.6,
-            [(0, 0, 0, 0), (.15, -.6, 1.6, 1), (.4, -1.6, 2.6, 3), (.8, -1.6, 2.8, 3), (.95, -2.2, 2.2, 3), (1.2, -1.2, 1.4, 2), (1.6, 0, 0, 0)],
-            [(0, 0, 0, 0), (.15, -14, -8, 14), (.4, -22, -26, 34), (.8, -20, -28, 36), (.95, -12, -34, 40), (1.2, -10, -14, 18), (1.6, 0, 0, 0)],
-            [(0, 0, 0, 0), (.15, -3, -5, -4), (.4, -5, -13, -8), (.55, -4, -8, -6), (.72, *out_), (.88, *seat), (1.05, *seat), (1.3, -1.5, -2, -2), (1.6, 0, 0, 0)],
-            [(0, 0, 0, 0), (.4, 14, 10, 0), (.75, 0, 6, 0), (.88, 0, 0, 0), (1.6, 0, 0, 0)],
-            [(0, 1), (.44, 1), (.45, 0), (.87, 0), (.88, 1), (1.6, 1)],
-            [(0, 0), (.44, 0), (.45, 1), (.87, 1), (.88, 0), (1.6, 0)],
-            [(0, 0, 0, 0), (.2, 0, 0, 0), (.44, -1, -9, -1), (.46, 0, 0, 0), (1.6, 0, 0, 0)],
-            [(0, 0, 0, 0), (.45, 20, -20, 24), (.72, 8, 0, 8), (.88, 0, 0, 0), (1.6, 0, 0, 0)]),
-        "animation.mch.rifle.inspect": anim(5.0,
-            [(0, 0, 0, 0), (.3, -1.4, 2.4, 3), (.7, -1.2, 2.4, 3), (2.4, -1, 2.6, 3), (2.7, -1.4, 2.4, 3), (3.1, -.8, 1.4, 2), (3.5, -2.6, -.6, 5), (4.5, -2.6, -.4, 5), (5, 0, 0, 0)],
-            [(0, 0, 0, 0), (.3, -14, -24, 32), (.7, -14, -24, 32), (2.4, -16, -26, 34), (2.7, -14, -24, 32), (3.1, 0, -8, 0), (3.5, 16, -4, -62), (4.5, 18, -2, -68), (5, 0, 0, 0)],
-            [(0, 0, 0, 0), (.3, *seat), (.6, *seat), (.8, *out_), (1.1, -4.4, -4.6, -7), (2.2, -4.4, -4.2, -7), (2.4, *out_), (2.6, *seat), (2.9, *seat), (3.3, -3, -6, -5), (4.5, -3, -6, -5), (5, 0, 0, 0)],
-            [(0, 0, 0, 0), (.8, 0, 0, 0), (1.1, 6, 14, 0), (2.2, 6, 14, 0), (2.4, 0, 0, 0), (5, 0, 0, 0)],
-            [(0, 1), (.6, 1), (.61, 0), (2.59, 0), (2.6, 1), (5, 1)],
-            [(0, 0), (.6, 0), (.61, 1), (2.59, 1), (2.6, 0), (5, 0)],
-            [(0, 0, 0, 0), (5, 0, 0, 0)],
-            [(0, 0, 0, 0), (.8, 0, 0, 0), (1.2, -10, 40, -18), (1.7, -10, -50, 14), (2.2, -4, 10, 0), (2.4, 0, 0, 0), (5, 0, 0, 0)])}
+    """Reload, inspection, draw and recoil of the rifle, timed from the owner's screen recording."""
+    bones_of = {"rig": ["fp_rig"], "gun": ["fp_gun"], "hand": ["fp_sup_right", "fp_sup_left"],
+                "old": ["fp_mag"], "new": ["fp_new_right", "fp_new_left"]}
+    def anim(plan, clock, strength="", **smooth):
+        bones, length = {}, 0
+        cell = lambda v, flip: 0 if abs(v) < .0005 else f"{v:.3f}{' * v.s' if flip else ''}{strength}" if flip or strength else round(v, 3)
+        for name, rows in plan.items():
+            part, channel = name.split("_")
+            if channel == "shown":                                  # switch within one frame, three numbers each
+                keys = {}
+                for i, (at, v) in enumerate(rows):
+                    if i: keys[f"{at - .001:.3f}"] = [rows[i - 1][1]] * 3
+                    keys[f"{at:.3f}"] = [v] * 3
+                channel = "scale"
+            else:
+                length = max(length, rows[-1][0])
+                flips = (True, False, False) if channel == "position" else (False, True, True)
+                keys = {f"{at:.3f}": [cell(v, m) for v, m in zip(p, flips)] for at, *p in steady(rows, channel == "rotation", **smooth)}
+            for b in bones_of[part]: bones.setdefault(b, {})[channel] = keys
+        return {"loop": "hold_on_last_frame", "animation_length": length, "anim_time_update": clock, "bones": bones}
+    return {"animation.mch.rifle.fire": anim(FIRE, "v.kick_t", " * v.k", step=.01, blur=0),
+            "animation.mch.rifle.draw": anim(DRAW, "v.draw_t"),
+            "animation.mch.rifle.reload": anim(RELOAD, "v.work_t"),
+            "animation.mch.rifle.inspect": anim(INSPECT, "v.work_t")}
 
 
 def player_client():
@@ -281,7 +335,7 @@ def rifle_client():
     P = lambda n: f"c.owning_entity->q.property('mch:{n}')"
     # Aiming puts the ring sights exactly on the screen centre: x 0, sight height = eye height.
     sight = (GRIP_V - SIGHT_V) * FP
-    ads = [-GUN_POS[0], -GUN_POS[1] - sight, -5]
+    ads = [-GUN_POS[0], -GUN_POS[1] - sight, (1337 - GRIP_U) * FP - GUN_POS[2]]   # eye just behind the butt
     out(RP / "animations/mch_rifle.animation.json", r3({
         "format_version": "1.10.0",
         "animations": {
@@ -290,19 +344,19 @@ def rifle_client():
                     "position": [
                         f"math.lerp(v.hand ? {-2 * GUN_POS[0]} : 0.0, {ads[0]}, v.aim) + v.px * (1.0 - v.aim)",
                         f"v.aim * {ads[1]} + v.py * (1.0 - v.aim) - v.slide * 1.2",
-                        f"v.aim * {ads[2]} + v.pz * (1.0 - v.aim) - v.kick * 0.7"],
-                    "rotation": [f"{GUN_ROT[0]} * (1.0 - v.aim) + v.kick * 1.2",
+                        f"v.aim * {ads[2]} + v.pz * (1.0 - v.aim)"],
+                    "rotation": [f"{GUN_ROT[0]} * (1.0 - v.aim)",
                                  f"(v.hand ? {-GUN_ROT[1]} : {GUN_ROT[1]}) * (1.0 - v.aim)",
-                                 "v.slide * 24.0 * (v.hand ? -1.0 : 1.0)"],
-                    "scale": "v.aim > 0.6 ? 0.0 : 1.0"},
-                "fp_arms_right": {"scale": "v.hand ? 0.0 : 1.0"},
-                "fp_arms_left": {"scale": "v.hand ? 1.0 : 0.0"},
-                "fp_sup_right": {"scale": "v.hand ? 0.0 : 1.0"},
-                "fp_sup_left": {"scale": "v.hand ? 1.0 : 0.0"},
-                **{f"fp_new_{s}": {"scale": f"({P('reloading')} || {P('inspecting')}) ? 1.0 : 0.0"} for s in ("right", "left")},
-                "tp_gun": {"scale": 0}}},
+                                 "v.slide * 24.0 * v.s"]},
+                "fp_stock": {"rotation": ["v.aim * -7.7", 0, 0]},
+                "fp_arms_right": {"scale": ["v.hand ? 0.0 : 1.0"] * 3},
+                "fp_arms_left": {"scale": ["v.hand ? 1.0 : 0.0"] * 3},
+                "fp_sup_right": {"scale": ["v.hand ? 0.0 : 1.0"] * 3},
+                "fp_sup_left": {"scale": ["v.hand ? 1.0 : 0.0"] * 3},
+                **{f"fp_new_{s}": {"scale": [f"({P('reloading')} || {P('inspecting')}) ? 1.0 : 0.0"] * 3} for s in ("right", "left")},
+                "tp_gun": {"scale": [0, 0, 0]}}},
             **hand_work(),
-            "animation.mch.rifle.third_person": {"loop": True, "bones": {"fp_view": {"scale": 0}}}}}))
+            "animation.mch.rifle.third_person": {"loop": True, "bones": {"fp_view": {"scale": [0, 0, 0]}}}}}))
     smooth = lambda var, target, rate: f"{var} = {var} + ({target} - {var}) * math.min(1.0, q.delta_time * {rate});"
     out(RP / "attachables/mch_rifle.entity.json", {
         "format_version": "1.10.0",
@@ -313,17 +367,21 @@ def rifle_client():
             "geometry": {"default": "geometry.mch.rifle"},
             "animations": {"first_person": "animation.mch.rifle.first_person",
                            "third_person": "animation.mch.rifle.third_person",
-                           "reload": "animation.mch.rifle.reload", "inspect": "animation.mch.rifle.inspect"},
+                           "reload": "animation.mch.rifle.reload", "inspect": "animation.mch.rifle.inspect",
+                           "fire": "animation.mch.rifle.fire", "draw": "animation.mch.rifle.draw"},
             "scripts": {
-                "initialize": ["v.aim = 0.0;", "v.kick = 0.0;", "v.slide = 0.0;", "v.work_t = 0.0;", "v.s = 1.0;",
+                "initialize": ["v.aim = 0.0;", "v.kick_t = 1.0;", "v.shot = 0.0;", "v.k = 1.0;", "v.draw_t = 0.0;", "v.slide = 0.0;", "v.work_t = 0.0;", "v.s = 1.0;",
                                "v.hand = 0.0;", "v.px = 0.0;", "v.py = 0.0;", "v.pz = 0.0;"],
                 "pre_animation": [
                     f"v.hand = {P('left_hand')};", f"v.px = {P('pos_x')};", f"v.py = {P('pos_y')};", f"v.pz = {P('pos_z')};",
                     smooth("v.aim", P("aiming"), 16.0), smooth("v.slide", P("sliding"), 18.0),
                     "v.s = v.hand ? -1.0 : 1.0;",
                     f"v.work_t = ({P('reloading')} || {P('inspecting')}) ? v.work_t + q.delta_time : 0.0;",
-                    f"v.kick = {P('firing')} ? math.abs(math.sin(q.life_time * 1800.0)) : 0.0;"],
+                    f"v.kick_t = v.shot == {P('shot')} ? v.kick_t + q.delta_time : 0.0;", f"v.shot = {P('shot')};",   # restarts with every bullet
+                    "v.k = 1.0 - v.aim * 0.65;",
+                    f"v.draw_t = {P('armed')} ? v.draw_t + q.delta_time : 0.0;"],
                 "animate": [{"first_person": "c.is_first_person"}, {"third_person": "!c.is_first_person"},
+                            {"fire": "c.is_first_person && v.kick_t < 0.1"}, {"draw": "c.is_first_person && v.draw_t < 0.55"},
                             {"reload": f"c.is_first_person && {P('reloading')}"},
                             {"inspect": f"c.is_first_person && {P('inspecting')} && !{P('reloading')}"}]},
             "render_controllers": ["controller.render.item_default"]}}})
@@ -618,51 +676,42 @@ def hud_art():
         for pack in (BP, RP):
             bg = gradient((256, 256), (0x88, 0x8A, 0x99, 255), (0x37, 0x37, 0x39, 255), 0)
             bg.alpha_composite(sq.resize((232, 232), Image.LANCZOS), (12, 12)); bg.save(pack / "pack_icon.png", optimize=True)
-    # Sight picture: 0 nothing, 1/2 right-handed (still / recoil), 3/4 mirrored.
-    Image.new("RGBA", (16, 9), (0, 0, 0, 0)).save(UI / "aim_0.png")
-    for i in (0, 1):
-        im = Image.open(ROOT / f"tools/art/aim_{i}.png").convert("RGBA")
-        im.save(UI / f"aim_{1 + i}.png", optimize=True)
-        im.transpose(Image.FLIP_LEFT_RIGHT).save(UI / f"aim_{3 + i}.png", optimize=True)
 
 
 # ---------------------------------------------------------------- HUD layout (JSON UI)
 # The script sends one fixed-width ASCII title; must match FIELDS in scripts/hud.js.
 PREFIX = "MCHUD:"
 FIELDS = [("on", 1), ("hpA", 3), ("hpB", 3), ("scA", 1), ("scB", 1), ("time", 4),
-          ("sel", 1), ("mag", 3), ("res", 3), ("sight", 1), ("avA", 1), ("avB", 1)]
+          ("sel", 1), ("mag", 3), ("res", 3), ("avA", 1), ("avB", 1)]
 
 
 def field(name):
     at = len(PREFIX)
     for n, w in FIELDS:
-        if n == name: return f"(('%.{at + w}s' * #mch) - ('%.{at}s' * #mch))"
+        if n == name: return f"(('%.{at + w}s' * #hud_title_text_string) - ('%.{at}s' * #hud_title_text_string))"
         at += w
     raise KeyError(name)
 
 
 def hud_layout():
-    data = {"mch_data": {"type": "panel", "size": [0, 0], "property_bag": {"#mch": ""}, "bindings": [
-        {"binding_name": "#hud_title_text_string"},
-        {"binding_name": "#hud_title_text_string", "binding_name_override": "#mch", "binding_condition": "visibility_changed"},
-        {"binding_type": "view", "target_property_name": "#visible",
-         "source_property_name": f"(not (#hud_title_text_string = #mch) and not ((#hud_title_text_string - '{PREFIX}') = #hud_title_text_string))"}]}}
-    view = lambda src, dst: {"binding_type": "view", "source_control_name": "mch_data",
-                             "source_property_name": src, "target_property_name": dst}
-    # The game skips every binding below a hidden control. Whatever is shown or hidden must therefore read a SIBLING.
-    beside = lambda src: {**view(src, "#visible"), "resolve_sibling_scope": True}
+    # One proven pattern only: each control binds the title itself, and decides itself whether it is shown.
+    view = lambda src, dst: {"binding_type": "view", "source_property_name": src, "target_property_name": dst}
+    def live(*more, also=None):
+        shown = f"(not ((#hud_title_text_string - '{PREFIX}1') = #hud_title_text_string))"
+        if also: shown = f"({shown} and {also})"
+        return [{"binding_name": "#hud_title_text_string"}, view(shown, "#visible"), *more]
     at = lambda a, off, size, layer: {"anchor_from": a, "anchor_to": a, "offset": off, "size": size, "layer": layer}
 
     def image(tex, where, dyn=None):
-        c = {"type": "image", **where, "texture": tex}
-        if dyn: c.update(texture="#texture", controls=[data], bindings=[view(f"('{tex}' + {field(dyn)})", "#texture")])
+        c = {"type": "image", **where, "texture": tex, "bindings": live()}
+        if dyn: c.update(texture="#texture", bindings=live(view(f"('{tex}' + {field(dyn)})", "#texture")))
         return c
 
     def label(dyn, where, align="center", scale=1.0, color=(1, 1, 1), shadow=False, ):
         where = dict(where)
         c = {"type": "label", **where, "text": "#text", "text_alignment": align, "color": list(color), "shadow": shadow,
-             "font_scale_factor": scale, "font_type": "smooth", "controls": [data],
-             "bindings": [view(f"({field(dyn)} - '_')", "#text")]}
+             "font_scale_factor": scale, "font_type": "smooth",
+             "bindings": live(view(f"({field(dyn)} - '_')", "#text"))}
         return c
 
     T = "textures/ui/mch/"
@@ -678,18 +727,16 @@ def hud_layout():
     out(RP / "ui/mch_hud.json", {
         "namespace": "mch_hud",
         "main": {"type": "panel", "size": ["100%", "100%"], "layer": 20, "controls": [
-            data,
             {"content": {"type": "panel", "size": ["100%", "100%"], "controls": [
-                {"sight": image(T + "aim_", {"anchor_from": "center", "anchor_to": "center", "size": ["177.78%y", "100%"], "layer": 0}, "sight")},
                 {"health": {"type": "panel", **at("bottom_left", [8, -8], [150, 19], 1), "controls": [
                     {"bar": image(T + "hp_", at("center", [0, 0], ["100%", "100%"], 1), "hpA")},
                     {"num": label("hpA", at("right_middle", [-17, 1], [40, 10], 2), "right", 1.1, shadow=True)}]}},
                 {"hotbar": {"type": "panel", **at("bottom_right", [-4, -4], [156, 78], 1), "controls": [
                     {"bg": image(T + "hotbar_", at("center", [0, 0], ["100%", "100%"], 1), "sel")},
-                    *({f"name_{slot}": {"type": "panel", "size": ["100%", "100%"], "layer": 3, "controls": [data, {
-                        "text": {"type": "label", **at("top_right", [-4, 16], ["default", "default"], 1), "text": f"hud.mch.{name}",
-                                 "localize": True, "shadow": True, "font_scale_factor": 1.5, "color": [1, 1, 1],
-                                 "bindings": [beside(f"({field('sel')} = '{slot}')")]}}]}}
+                    # "slot 0" is tested as text ("s0"), never as a number
+                    *({f"name_{slot}": {"type": "label", **at("top_right", [-4, 16], ["default", "default"], 3), "text": f"hud.mch.{name}",
+                               "localize": True, "shadow": True, "font_scale_factor": 1.5, "color": [1, 1, 1],
+                               "bindings": live(also=f"(('s' + {field('sel')}) = 's{slot}')")}}
                       for slot, name in ((0, "assault_rifle"), (2, "fists"), (3, "bomb"))),
                     {"mag": label("mag", at("bottom_right", [-121, -4], [24, 14], 3), "right", 1.4, shadow=True)},
                     {"res": label("res", at("bottom_right", [-104, -5], [16, 9], 3), "right", .85, shadow=True)}]}},
@@ -698,8 +745,7 @@ def hud_layout():
                     {"timer": {"type": "panel", "size": [72, 40], "controls": [
                         {"bg": image(T + "timer", at("center", [0, 0], ["100%", 36], 1))},
                         {"time": label("time", at("center", [11, 1], [48, 14], 2), "center", 1.6)}]}},
-                    {"gap2": {"type": "panel", "size": [8, 1]}}, {"enemy": card("B")}]}}],
-                "bindings": [beside(f"({field('on')} = '1')")]}}]}})
+                    {"gap2": {"type": "panel", "size": [8, 1]}}, {"enemy": card("B")}]}}]}}]}})
     out(RP / "ui/_ui_defs.json", {"ui_defs": ["ui/mch_hud.json"]})
     out(RP / "ui/hud_screen.json", {
         "namespace": "hud",

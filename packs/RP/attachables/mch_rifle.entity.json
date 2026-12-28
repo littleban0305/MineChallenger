@@ -18,12 +18,17 @@
         "first_person": "animation.mch.rifle.first_person",
         "third_person": "animation.mch.rifle.third_person",
         "reload": "animation.mch.rifle.reload",
-        "inspect": "animation.mch.rifle.inspect"
+        "inspect": "animation.mch.rifle.inspect",
+        "fire": "animation.mch.rifle.fire",
+        "draw": "animation.mch.rifle.draw"
       },
       "scripts": {
         "initialize": [
           "v.aim = 0.0;",
-          "v.kick = 0.0;",
+          "v.kick_t = 1.0;",
+          "v.shot = 0.0;",
+          "v.k = 1.0;",
+          "v.draw_t = 0.0;",
           "v.slide = 0.0;",
           "v.work_t = 0.0;",
           "v.s = 1.0;",
@@ -41,7 +46,10 @@
           "v.slide = v.slide + (c.owning_entity->q.property('mch:sliding') - v.slide) * math.min(1.0, q.delta_time * 18.0);",
           "v.s = v.hand ? -1.0 : 1.0;",
           "v.work_t = (c.owning_entity->q.property('mch:reloading') || c.owning_entity->q.property('mch:inspecting')) ? v.work_t + q.delta_time : 0.0;",
-          "v.kick = c.owning_entity->q.property('mch:firing') ? math.abs(math.sin(q.life_time * 1800.0)) : 0.0;"
+          "v.kick_t = v.shot == c.owning_entity->q.property('mch:shot') ? v.kick_t + q.delta_time : 0.0;",
+          "v.shot = c.owning_entity->q.property('mch:shot');",
+          "v.k = 1.0 - v.aim * 0.65;",
+          "v.draw_t = c.owning_entity->q.property('mch:armed') ? v.draw_t + q.delta_time : 0.0;"
         ],
         "animate": [
           {
@@ -49,6 +57,12 @@
           },
           {
             "third_person": "!c.is_first_person"
+          },
+          {
+            "fire": "c.is_first_person && v.kick_t < 0.1"
+          },
+          {
+            "draw": "c.is_first_person && v.draw_t < 0.55"
           },
           {
             "reload": "c.is_first_person && c.owning_entity->q.property('mch:reloading')"

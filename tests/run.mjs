@@ -8,7 +8,7 @@ await import("../packs/BP/scripts/main.js");
 const { world, system, step, Player } = S;
 let command; system.beforeEvents.startup.fire({ customCommandRegistry: { registerCommand: (d, f) => { command = f; } } });
 
-const hud = (p) => { const t = p.title.slice(6); return { on: t[0], hp: +t.slice(1, 4).replaceAll("_", ""), enemy: +t.slice(4, 7).replaceAll("_", ""), sc: t[7] + ":" + t[8], time: t.slice(9, 13), slot: t[13], mag: t.slice(14, 17).replaceAll("_", ""), res: t.slice(17, 20).replaceAll("_", ""), sight: t[20], len: t.length }; };
+const hud = (p) => { const t = p.title.slice(6); return { on: t[0], hp: +t.slice(1, 4).replaceAll("_", ""), enemy: +t.slice(4, 7).replaceAll("_", ""), sc: t[7] + ":" + t[8], time: t.slice(9, 13), slot: t[13], mag: t.slice(14, 17).replaceAll("_", ""), res: t.slice(17, 20).replaceAll("_", ""), len: t.length }; };
 const swing = (p, src = "Attack") => world.afterEvents.playerSwingStart.fire({ player: p, swingSource: src });
 // 左鍵：按下會揮動；真的按住時，看到感應方塊後才會回報「開始挖」，放開時回報「取消挖」。
 const held = new Map();
@@ -64,25 +64,25 @@ test("HUD 欄位與產生器一致", () => {
   const src = fs.readFileSync(new URL("../tools/generate.py", import.meta.url), "utf8").match(/FIELDS = \[([\s\S]*?)\]\n/)[1];
   const total = [...src.matchAll(/", (\d)\)/g)].reduce((s, m) => s + +m[1], 0);
   assert.equal(L.HUD_OFF.length - 6, total);
-  assert.equal(L.encodeHud({ hp: 7.5, enemyHp: 150, score: 0, enemyScore: 4, time: 90, slot: 0, sight: 1, mag: 20, reserve: 100, avatar: 0, enemyAvatar: 1 }), "MCHUD:1" + "__8150" + "04" + "1:30" + "0" + "_20100" + "1" + "01");
+  assert.equal(L.encodeHud({ hp: 7.5, enemyHp: 150, score: 0, enemyScore: 4, time: 90, slot: 0, mag: 20, reserve: 100, avatar: 0, enemyAvatar: 1 }), "MCHUD:1" + "__8150" + "04" + "1:30" + "0" + "_20100" + "01");
 });
 
 test("完整 1v1：連射、換彈、擊倒、五小局獲勝、回原位", async () => {
   const [a, b] = await begin(); await untilLive(a);
-  assert.deepEqual(hud(a), { on: "1", hp: 150, enemy: 150, sc: "0:0", time: hud(a).time, slot: "0", mag: "20", res: "100", sight: "0", len: 23 });
+  assert.deepEqual(hud(a), { on: "1", hp: 150, enemy: 150, sc: "0:0", time: hud(a).time, slot: "0", mag: "20", res: "100", len: 22 });
   assert.equal(a.mode, "Survival"); assert.ok(a.hidden.has("Hotbar")); assert.equal(a.props["mch:armed"], true, "第三人稱持槍姿勢");
   assert.ok(Math.abs(a.speed - 0.1 * 1.3 * 0.9) < 1e-3);
   // 左鍵點一下 = 剛好一發，而且感應方塊會清掉
   swing(a); await step(1); assert.equal(sensors(), 1); await step(20); assert.equal(hud(a).mag, "19"); assert.equal(sensors(), 0);
   // 右鍵點一下開鏡（按住時的重複通知不算）；減速、放大 2.2 倍、中央瞄準畫面
   right(a); await step(4); right(a); await step(4); right(a); await step(2);
-  assert.ok(Math.abs(a.speed - 0.1 * 1.3 * 0.9 * 0.6) < 1e-3); assert.ok(a.fov > 34 && a.fov < 37); assert.ok(a.hidden.has("Crosshair")); assert.equal(hud(a).sight, "1");
+  assert.ok(Math.abs(a.speed - 0.1 * 1.3 * 0.9 * 0.6) < 1e-3); assert.ok(a.fov > 34 && a.fov < 37); assert.ok(a.hidden.has("Crosshair")); assert.equal(a.props["mch:aiming"], true);
   // 開鏡中按住左鍵連射；移動時感應方塊換位置也不中斷；放開就停
   await hold(a, true); await step(10); a.location = { ...a.location, x: a.location.x + 1 }; await step(1);
   world.afterEvents.playerCancelBreakingBlock.fire({ player: a }); await step(2); world.afterEvents.playerStartBreakingBlock.fire({ player: a }); await step(8);
   assert.equal(sensors(), 1); hold(a, false); const m = hud(a).mag; assert.ok(+m <= 9 && +m >= 7, m); await step(12);
-  assert.equal(hud(a).mag, m, "放開要停火"); assert.equal(sensors(), 0); assert.equal(hud(a).sight, "1", "射擊後仍在開鏡");
-  right(a); await step(2); assert.equal(hud(a).sight, "0"); assert.equal(a.fov, undefined); assert.ok(!a.hidden.has("Crosshair")); await step(10);
+  assert.equal(hud(a).mag, m, "放開要停火"); assert.equal(sensors(), 0); assert.equal(a.props["mch:aiming"], true, "射擊後仍在開鏡"); assert.equal(a.props["mch:shot"], (20 - m) % 10, "每一發都通知後座動畫");
+  right(a); await step(2); assert.equal(a.props["mch:aiming"], false); assert.equal(a.fov, undefined); assert.ok(!a.hidden.has("Crosshair")); await step(10);
   // 丟棄鍵換彈：1.56 秒
   a.container.setItem(0, undefined); await step(1); assert.equal(a.container.getItem(0).typeId, "mch:assault_rifle");
   await step(31); assert.equal(hud(a).mag, m); await step(2); assert.equal(hud(a).mag, "20"); assert.equal(hud(a).res, String(100 - (20 - m)));
@@ -157,19 +157,32 @@ test("拳頭二段跳與炸彈跳", async () => {
   assert.equal(bomb.isValid, false); assert.equal(a.knocks.length, 1); assert.ok(a.knocks[0].v > 0.8); assert.equal(b.knocks.length, 0); assert.equal(hud(a).hp, 150);
   const n = S.dimension.spawned.length; swing(a); await step(2); assert.equal(S.dimension.spawned.length, n, "冷卻中"); await quit(a);
 });
-test("介面：會隱藏的元件不能從自己裡面讀資料，否則永遠不會出現", () => {
-  const read = (p) => JSON.parse(fs.readFileSync(new URL("../packs/RP/" + p, import.meta.url), "utf8"));
-  let gated = 0;
-  const walk = (c, siblings) => {
-    const kids = (c.controls ?? []).map((k) => Object.entries(k)[0]);
-    for (const b of c.bindings ?? []) if (b.source_control_name) {
-      const sibling = !!b.resolve_sibling_scope;
-      if (b.target_property_name === "#visible") { gated++; assert.ok(sibling, "顯示條件要讀旁邊的資料"); }
-      assert.ok((sibling ? siblings : kids.map(([n]) => n)).includes(b.source_control_name), "找不到資料來源");
-    }
-    kids.forEach(([, k]) => walk(k, kids.map(([n]) => n)));
+test("介面：每個元件都自己讀標題、自己決定顯示，不依賴其他元件", () => {
+  const read = (p) => JSON.parse(fs.readFileSync(new URL("../packs/RP/" + p, import.meta.url), "utf8")); let n = 0;
+  const walk = (c) => {
+    assert.ok(!c.property_bag); if (["image", "label"].includes(c.type)) {
+      n++; assert.equal(c.bindings[0].binding_name, "#hud_title_text_string"); assert.equal(c.bindings[1].target_property_name, "#visible");
+      for (const b of c.bindings) assert.ok(!b.source_control_name);
+    } else assert.ok(!c.bindings, "容器不能隱藏");
+    (c.controls ?? []).forEach((k) => walk(Object.values(k)[0]));
   };
-  walk(read("ui/mch_hud.json").main, []); assert.equal(gated, 4);
+  walk(read("ui/mch_hud.json").main); assert.ok(n >= 18, n);
+});
+test("步槍動畫：沒有 - this、名稱正常、scale 三個數值、三軸同一條時間軸", () => {
+  const text = fs.readFileSync(new URL("../packs/RP/animations/mch_rifle.animation.json", import.meta.url), "utf8"); assert.ok(!/\bthis\b/.test(text));
+  const all = JSON.parse(text).animations; assert.deepEqual(Object.keys(all).map((n) => n.split(".").pop()), ["first_person", "fire", "draw", "reload", "inspect", "third_person"]);
+  for (const [n, a] of Object.entries(all)) for (const [bone, channels] of Object.entries(a.bones)) {
+    assert.match(bone, /^\w+$/);
+    for (const [c, v] of Object.entries(channels)) {
+      if (Array.isArray(v)) { assert.equal(v.length, 3, `${n} ${bone} ${c}`); continue; }
+      const times = Object.keys(v).map(Number); assert.deepEqual(times, [...times].sort((x, y) => x - y)); assert.ok(times.at(-1) <= a.animation_length + 1e-9);
+      for (const k of Object.values(v)) assert.equal(k.length, 3, `${n} ${bone} ${c}`);
+    }
+  }
+});
+test("換槍後等 2 tick 才播放掏槍動畫", async () => {
+  const [a] = await begin(true); await untilLive(a); a.selectedSlotIndex = 1; await step(3); assert.equal(a.props["mch:armed"], false);
+  a.selectedSlotIndex = 0; await step(1); assert.equal(a.props["mch:armed"], false); await step(1); assert.equal(a.props["mch:armed"], false); await step(1); assert.equal(a.props["mch:armed"], true); await quit(a);
 });
 test("第三人稱姿勢直接掛在玩家身上，屬性名稱都存在", () => {
   const text = (p) => fs.readFileSync(new URL("../packs/" + p, import.meta.url), "utf8");

@@ -57,7 +57,7 @@
 ## 開發
 
 - `tools/generate.py`：產生模型、貼圖、動作、介面檔
-- `tools/render.mjs`：在遊戲外畫出模型預覽、物品圖示與開鏡畫面
+- `tools/render.mjs`：在遊戲外畫出模型與動畫預覽、物品圖示
 - `tools/release.py`：每次更新都用它。版本 +0.0.1、重新產生、測試、打包；加上 `--minor` 則是 +0.1
 - `tools/build.py`：只打包到 `dist/`
 - `node --test tests/run.mjs`：執行模擬測試

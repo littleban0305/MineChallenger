@@ -68,6 +68,15 @@
           "type": "bool",
           "default": false,
           "client_sync": true
+        },
+        "mch:shot": {
+          "type": "int",
+          "range": [
+            0,
+            9
+          ],
+          "default": 0,
+          "client_sync": true
         }
       }
     },

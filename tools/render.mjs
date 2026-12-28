@@ -21,7 +21,7 @@ const browser = await chromium.launch({ args: ["--use-gl=swiftshader", "--enable
 const page = await browser.newPage(); page.on("pageerror", e => { console.error(e); process.exitCode = 1; });
 await page.goto(`http://127.0.0.1:${server.address().port}/`);
 const shots = await page.evaluate(async data => {
-  const T = await import("/three.module.js"); const rad = Math.PI / 180;
+  const T = await import("/three.module.js"); const rad = Math.PI / 180, EYE = 1.62 * 16 / .9375;
   // Bedrock files mirror X compared to a right-handed scene, hence the sign flips.
   const P = v => new T.Vector3(-v[0], v[1], v[2]), E = r => new T.Euler(-r[0] * rad, -r[1] * rad, r[2] * rad, "ZYX");
   const tex = await new T.TextureLoader().loadAsync(data.tex); tex.magFilter = T.NearestFilter; tex.minFilter = T.NearestFilter; tex.colorSpace = T.SRGBColorSpace;
@@ -40,7 +40,7 @@ const shots = await page.evaluate(async data => {
         const k = Object.keys(a.bones).find(n => n.toLowerCase() === b.name.toLowerCase()); if (!k) continue; const t = a.bones[k];
         const at = x => { // keyframes
           if (!x || Array.isArray(x) || typeof x !== "object") return x;
-          const ks = Object.keys(x).map(Number).sort((a, b) => a - b), time = vars.work_t ?? 0, key = k => x[Object.keys(x).find(n => +n === k)];
+          const ks = Object.keys(x).map(Number).sort((a, b) => a - b), time = (a.anim_time_update ? vars[a.anim_time_update.slice(2)] : 0) ?? 0, key = k => x[Object.keys(x).find(n => +n === k)];
           const hi = ks.find(k => k >= time) ?? ks.at(-1), lo = ks.filter(k => k <= time).at(-1) ?? ks[0], f = hi === lo ? 0 : (time - lo) / (hi - lo);
           return key(lo).map((v0, i) => molang(v0, vars, q) * (1 - f) + molang(key(hi)[i], vars, q) * f);
         };
@@ -68,27 +68,18 @@ const shots = await page.evaluate(async data => {
     s.add(new T.AmbientLight(0xffffff, 1.9)); const l = new T.DirectionalLight(0xffffff, 1.8); l.position.set(3, 8, -4); s.add(l);
     r.setSize(w, h); r.render(s, cam); return r.domElement.toDataURL("image/png");
   }
-  const vars = o => ({ hand: 0, px: 0, py: 0, pz: 0, aim: 0, slide: 0, kick: 0, s: o.hand ? -1 : 1, work_t: 0, reloading: 0, inspecting: 0, ...o });
-  const eye = (w, h) => { const c = new T.PerspectiveCamera(70, w / h, .05, 500); c.position.set(0, 24, 0); c.lookAt(0, 24, 10); return c; };
-  const fp = v => { const s = [data.rifle["animation.mch.rifle.first_person"], ...(v.reloading ? [data.rifle["animation.mch.rifle.reload"]] : []), ...(v.inspecting ? [data.rifle["animation.mch.rifle.inspect"]] : [])]; return shot([build(data.geo.bones, s, vars(v))], eye(960, 540), 960, 540, "#888a99"); };
+  const vars = o => ({ hand: 0, px: 0, py: 0, pz: 0, aim: 0, slide: 0, k: 1 - .65 * (o.aim ?? 0), kick_t: 1, draw_t: 1, s: o.hand ? -1 : 1, work_t: 0, reloading: 0, inspecting: 0, ...o });
+  const eye = (w, h) => { const c = new T.PerspectiveCamera(70, w / h, .05, 500); c.position.set(0, EYE, 0); c.lookAt(0, EYE, 10); return c; };
+  const fp = v => { const s = [data.rifle["animation.mch.rifle.first_person"], ...(v.kick_t < .1 ? [data.rifle["animation.mch.rifle.fire"]] : []), ...(v.draw_t < .55 ? [data.rifle["animation.mch.rifle.draw"]] : []), ...(v.reloading ? [data.rifle["animation.mch.rifle.reload"]] : []), ...(v.inspecting ? [data.rifle["animation.mch.rifle.inspect"]] : [])]; return shot([build(data.geo.bones, s, vars(v))], eye(960, 540), 960, 540, "#888a99"); };
   const res = { fp_right: fp({}), fp_left: fp({ hand: 1 }), fp_slide: fp({ slide: 1 }) };
+  Object.assign(res, { ads: fp({ aim: 1 }), ads_left: fp({ aim: 1, hand: 1 }), ads_fire: fp({ aim: 1, kick_t: .02 }), fire_02: fp({ kick_t: .02 }), draw_0: fp({ draw_t: 0 }), draw_2: fp({ draw_t: .2 }) });
   for (const t of [.15, .4, .6, .75, .88, 1.05, 1.2, 1.4]) res["reload_" + t] = fp({ reloading: 1, work_t: t });
   for (const t of [.3, .7, 1.1, 1.6, 2.2, 2.8, 3.5, 4.5]) res["inspect_" + t] = fp({ inspecting: 1, work_t: t });
   const only = n => data.geo.bones.map(b => n.includes(b.name) || !b.cubes ? b : { ...b, cubes: [] });
-  const still = [{ bones: { tp_gun: { scale: 0 } } }], gunOnly = () => build(only(["fp_gun", "fp_mag"]), still);
+  const still = [{ bones: { tp_gun: { scale: 0 } } }], gunOnly = () => build(only(["fp_gun", "fp_stock", "fp_mag"]), still);
   const grip = data.geo.bones.find(b => b.name === "fp_gun").pivot, c0 = new T.Vector3(-grip[0], grip[1] + 3, grip[2] + 7);
   { const c = new T.OrthographicCamera(-20, 20, 11, -11, .1, 200); c.position.copy(c0).add(new T.Vector3(60, 0, 0)); c.lookAt(c0); res.side = shot([gunOnly()], c, 1200, 660, "#888a99"); }
   { const c = new T.PerspectiveCamera(36, 1, .1, 400); c.position.copy(c0).add(new T.Vector3(25, 13, 56)); c.lookAt(c0); res.icon_rifle = shot([gunOnly()], c, 1024, 1024, null); }
-  // Sight picture. Camera on the line through both rings; the stock is lifted like in the player's reference.
-  for (const kick of [0, 1]) {
-    const S = 1 / 36, eyeU = 1337 - kick * 14, sightY = grip[1] + 260 * S, u = z => 885 - (z - grip[2]) / S;
-    const bones = data.geo.bones.map(b => !b.cubes || b.name.startsWith("tp") ? { ...b, cubes: [] } : { ...b, cubes: b.name !== "fp_gun" ? b.cubes : b.cubes.map(c => {
-      const at = u(c.origin[2] + c.size[2] / 2), up = Math.max(0, at - 950) * .135 * S, lift = v => v && [v[0], v[1] + up, v[2]];
-      return at > 950 ? { ...c, origin: lift(c.origin), ...(c.pivot && { pivot: lift(c.pivot) }) } : c; }) });
-    const cam = new T.PerspectiveCamera(69, 16 / 9, .02, 200), z = grip[2] + (885 - eyeU) * S;
-    cam.position.set(-grip[0], sightY, z); cam.lookAt(-grip[0], sightY, z + 10);
-    res["aim_" + kick] = shot([build(bones, [{ bones: { fp_arms_left: { scale: 0 }, fp_sup_left: { scale: 0 }, fp_new_right: { scale: 0 } } }])], cam, 1280, 720, null);
-  }
   for (const n of ["fists", "bomb"]) {
     const pose = [data.hand["animation.mch.hand.first_person"]];
     res["fp_" + n] = shot([build(data[n].bones, pose)], eye(960, 540), 960, 540, "#888a99");
@@ -114,5 +105,5 @@ const shots = await page.evaluate(async data => {
   }
   return res;
 }, data);
-for (const [n, u] of Object.entries(shots)) fs.writeFileSync(/^(icon|aim)_/.test(n) ? path.join(root, "tools/art", n + ".png") : path.join(outDir, n + ".png"), Buffer.from(u.split(",")[1], "base64"));
+for (const [n, u] of Object.entries(shots)) fs.writeFileSync(/^icon_/.test(n) ? path.join(root, "tools/art", n + ".png") : path.join(outDir, n + ".png"), Buffer.from(u.split(",")[1], "base64"));
 await browser.close(); server.close(); console.log("rendered", Object.keys(shots).join(" "));

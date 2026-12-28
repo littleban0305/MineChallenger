@@ -75,6 +75,6 @@ export const clockText = (seconds) => `${Math.floor(seconds / 60)}:${pad(seconds
 export function encodeHud(h) {
   const cap = (v) => blank(Math.min(Math.max(0, Math.ceil(v)), MATCH.maxHealth), 3);
   return "MCHUD:1" + cap(h.hp) + cap(h.enemyHp) + pad(Math.min(h.score, 9), 1) + pad(Math.min(h.enemyScore, 9), 1) +
-    clockText(Math.ceil(h.time)) + h.slot + blank(h.mag, 3) + blank(h.reserve, 3) + h.sight + h.avatar + h.enemyAvatar;
+    clockText(Math.ceil(h.time)) + h.slot + blank(h.mag, 3) + blank(h.reserve, 3) + h.avatar + h.enemyAvatar;
 }
-export const HUD_OFF = "MCHUD:0" + "0".repeat(22);
+export const HUD_OFF = "MCHUD:0" + "0".repeat(21);
