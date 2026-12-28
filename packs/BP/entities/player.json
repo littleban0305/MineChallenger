@@ -58,6 +58,16 @@
           "type": "bool",
           "default": false,
           "client_sync": true
+        },
+        "mch:armed": {
+          "type": "bool",
+          "default": false,
+          "client_sync": true
+        },
+        "mch:inspecting": {
+          "type": "bool",
+          "default": false,
+          "client_sync": true
         }
       }
     },

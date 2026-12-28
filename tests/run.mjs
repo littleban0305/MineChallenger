@@ -10,7 +10,14 @@ let command; system.beforeEvents.startup.fire({ customCommandRegistry: { registe
 
 const hud = (p) => { const t = p.title.slice(6); return { on: t[0], hp: +t.slice(1, 4).replaceAll("_", ""), enemy: +t.slice(4, 7).replaceAll("_", ""), sc: t[7] + ":" + t[8], time: t.slice(9, 13), slot: t[13], mag: t.slice(14, 17).replaceAll("_", ""), res: t.slice(17, 20).replaceAll("_", ""), sight: t[20], len: t.length }; };
 const swing = (p, src = "Attack") => world.afterEvents.playerSwingStart.fire({ player: p, swingSource: src });
-const use = (p, on) => world.afterEvents[on ? "itemStartUse" : "itemReleaseUse"].fire({ source: p });
+// 左鍵：按下會揮動；真的按住時，看到感應方塊後才會回報「開始挖」，放開時回報「取消挖」。
+const held = new Map();
+const hold = async (p, on) => {
+  if (on) { swing(p); held.set(p, true); await step(2); world.afterEvents.playerStartBreakingBlock.fire({ player: p }); }
+  else { held.delete(p); world.afterEvents.playerCancelBreakingBlock.fire({ player: p }); }
+};
+const right = (p) => world.afterEvents.itemUse.fire({ source: p });
+const sensors = () => [...S.dimension.blocks.values()].filter((b) => b === "mch:trigger").length;
 const sneak = (p, on) => world.afterEvents.playerButtonInput.fire({ player: p, button: "Sneak", newButtonState: on ? "Pressed" : "Released" });
 async function menu(p, ...answers) { queue.push(...answers); command({ sourceEntity: p }); await step(80); }
 async function begin(practice) {
@@ -43,8 +50,8 @@ test("炸彈推力：腳下往上、旁邊往外、太遠無效", () => {
   assert.ok(L.blastPush(o, { x: 2, y: 0.9, z: 0 }, c).x > 0.3); assert.equal(L.blastPush(o, { x: 5, y: 0, z: 0 }, c), undefined);
 });
 test("舊的按鍵設定會換成新預設，其他設定保留", () => {
-  const s = merge({ avatar: 2, binds: { keyboard: { fire: "attack", aim: "use" } } });
-  assert.equal(s.binds.keyboard.fire, "use"); assert.equal(s.binds.keyboard.aim, "attack"); assert.equal(s.avatar, 2);
+  const s = merge({ avatar: 2, format: 2, binds: { keyboard: { fire: "use", aim: "attack" } } });
+  assert.equal(s.binds.keyboard.fire, "attack"); assert.equal(s.binds.keyboard.aim, "use"); assert.equal(s.avatar, 2);
   assert.equal(merge({ ...s, binds: { ...s.binds, keyboard: { ...s.binds.keyboard, reload: "key5" } } }).binds.keyboard.reload, "key5");
 });
 test("按鍵不可重複", () => { assert.equal(duplicateButton({ a: "use", b: "use" }), "use"); assert.equal(duplicateButton({ a: "none", b: "none", c: "use" }), undefined); });
@@ -63,25 +70,28 @@ test("HUD 欄位與產生器一致", () => {
 test("完整 1v1：連射、換彈、擊倒、五小局獲勝、回原位", async () => {
   const [a, b] = await begin(); await untilLive(a);
   assert.deepEqual(hud(a), { on: "1", hp: 150, enemy: 150, sc: "0:0", time: hud(a).time, slot: "0", mag: "20", res: "100", sight: "0", len: 23 });
-  assert.equal(a.mode, "Adventure"); assert.ok(a.hidden.has("Hotbar"));
+  assert.equal(a.mode, "Survival"); assert.ok(a.hidden.has("Hotbar")); assert.equal(a.props["mch:armed"], true, "第三人稱持槍姿勢");
   assert.ok(Math.abs(a.speed - 0.1 * 1.3 * 0.9) < 1e-3);
-  // 點一下 = 剛好一發（按住 3 tick 以內）
-  use(a, true); await step(3); use(a, false); await step(10); assert.equal(hud(a).mag, "19");
-  // 開鏡：點一下攻擊鍵；減速、放大、中央瞄準畫面
-  swing(a); await step(2); assert.ok(Math.abs(a.speed - 0.1 * 1.3 * 0.9 * 0.6) < 1e-3); assert.ok(a.fov < 70); assert.ok(a.hidden.has("Crosshair")); assert.equal(hud(a).sight, "1");
-  // 開鏡中按住連射：第一發後 0.2 秒開始，每 2 tick 一發；放開就停
-  use(a, true); await step(1); assert.equal(hud(a).mag, "18"); assert.equal(hud(a).sight, "2"); await step(20); const m = hud(a).mag; assert.equal(m, "9");
-  use(a, false); await step(10); assert.equal(hud(a).mag, m, "放開要停火"); assert.equal(hud(a).sight, "1", "射擊後仍在開鏡");
-  swing(a); await step(2); assert.equal(hud(a).sight, "0"); assert.equal(a.fov, undefined); assert.ok(!a.hidden.has("Crosshair"));
+  // 左鍵點一下 = 剛好一發，而且感應方塊會清掉
+  swing(a); await step(1); assert.equal(sensors(), 1); await step(20); assert.equal(hud(a).mag, "19"); assert.equal(sensors(), 0);
+  // 右鍵點一下開鏡（按住時的重複通知不算）；減速、放大 2.2 倍、中央瞄準畫面
+  right(a); await step(4); right(a); await step(4); right(a); await step(2);
+  assert.ok(Math.abs(a.speed - 0.1 * 1.3 * 0.9 * 0.6) < 1e-3); assert.ok(a.fov > 34 && a.fov < 37); assert.ok(a.hidden.has("Crosshair")); assert.equal(hud(a).sight, "1");
+  // 開鏡中按住左鍵連射；移動時感應方塊換位置也不中斷；放開就停
+  await hold(a, true); await step(10); a.location = { ...a.location, x: a.location.x + 1 }; await step(1);
+  world.afterEvents.playerCancelBreakingBlock.fire({ player: a }); await step(2); world.afterEvents.playerStartBreakingBlock.fire({ player: a }); await step(8);
+  assert.equal(sensors(), 1); hold(a, false); const m = hud(a).mag; assert.ok(+m <= 9 && +m >= 7, m); await step(12);
+  assert.equal(hud(a).mag, m, "放開要停火"); assert.equal(sensors(), 0); assert.equal(hud(a).sight, "1", "射擊後仍在開鏡");
+  right(a); await step(2); assert.equal(hud(a).sight, "0"); assert.equal(a.fov, undefined); assert.ok(!a.hidden.has("Crosshair")); await step(10);
   // 丟棄鍵換彈：1.56 秒
   a.container.setItem(0, undefined); await step(1); assert.equal(a.container.getItem(0).typeId, "mch:assault_rifle");
   await step(31); assert.equal(hud(a).mag, m); await step(2); assert.equal(hud(a).mag, "20"); assert.equal(hud(a).res, String(100 - (20 - m)));
   for (let round = 1; round <= 5; round++) {
     await untilLive(a);
-    swing(a); await step(2); use(a, true);
+    right(a); await step(2); await hold(a, true);
     for (let i = 0; i < 300 && !a.bar.includes("A"); i++) await step();
     assert.match(a.bar, round === 5 ? /整場比賽/ : /小局/); assert.equal(hud(a).sc, `${round}:0`);
-    use(a, false); swing(a); a.bar = ""; a.perms.Movement = false; await step(61);
+    await hold(a, false); await step(9); a.bar = ""; a.perms.Movement = false; await step(52);
   }
   assert.equal(a.mode, "Survival"); assert.deepEqual(a.location, { x: 0, y: 64, z: 0 }); assert.equal(a.container.getItem(0), undefined);
   assert.equal(hud(a).on, "0"); assert.equal(a.perms.Movement, true); assert.ok(b.messages.at(-1).includes("5 : 0"));
@@ -103,13 +113,14 @@ test("滑鏟、冷卻、斜坡跳", async () => {
 });
 test("四格循環、數字鍵、空格不能射擊", async () => {
   const [a] = await begin(); await untilLive(a);
-  a.selectedSlotIndex = 1; await step(1); use(a, true); await step(9); use(a, false); assert.equal(hud(a).mag, "20");
+  a.selectedSlotIndex = 1; await step(1); await hold(a, true); await step(9); await hold(a, false); assert.equal(hud(a).mag, "20"); assert.equal(a.props["mch:armed"], false);
   a.selectedSlotIndex = 6; await step(1); assert.equal(a.selectedSlotIndex, 1);
   a.selectedSlotIndex = 3; await step(1); a.selectedSlotIndex = 4; await step(1); assert.equal(a.selectedSlotIndex, 0); assert.equal(hud(a).mag, "20"); await quit(a);
 });
-test("單人練習與備援右鍵、打空自動換彈", async () => {
+test("單人練習、自己看得到第三人稱姿勢、打空自動換彈、檢視武器", async () => {
   const [a] = await begin(true); await untilLive(a);
-  a.view = { x: 0, y: 1, z: 0 }; world.afterEvents.itemUse.fire({ source: a }); await step(47); assert.equal(hud(a).mag, "0"); assert.equal(a.props["mch:reloading"], true);
+  assert.equal(a.props["mch:armed"], true); a.selectedSlotIndex = 4; await step(2); assert.equal(a.props["mch:inspecting"], true); await step(99); assert.equal(a.props["mch:inspecting"], false);
+  a.view = { x: 0, y: 1, z: 0 }; await hold(a, true); await step(47); await hold(a, false); assert.equal(hud(a).mag, "0"); assert.equal(a.props["mch:reloading"], true);
   await step(32); assert.ok(+hud(a).mag >= 17); await quit(a); assert.equal(a.mode, "Survival");
 });
 test("保護物品：身上有東西時不開始；對手離開時結束", async () => {
@@ -119,15 +130,15 @@ test("保護物品：身上有東西時不開始；對手離開時結束", async
 });
 test("設定：手把與鍵鼠分開、拒絕重複", async () => {
   const [a] = await begin(); await untilLive(a);
-  await menu(a, 1, [1, 2, 4, 3, 0]); // 手把：右鍵射擊、左鍵開鏡
-  a.inputInfo.lastInputModeUsed = "Gamepad"; await step(8); swing(a); await step(6); assert.equal(hud(a).mag, "19", "手把這時用攻擊鍵射擊"); a.inputInfo.lastInputModeUsed = "KeyboardAndMouse"; use(a, true); await step(1); use(a, false); await step(3); assert.equal(hud(a).mag, "18");
-  await menu(a, 0, [1, 1, 4, 3, 0]); assert.match(a.messages.at(-1), /同時指定/);
+  await menu(a, 1, [2, 1, 4, 3, 0, 0]); // 手把對調：右鍵射擊、左鍵開鏡
+  a.inputInfo.lastInputModeUsed = "Gamepad"; await step(8); right(a); await step(6); assert.equal(hud(a).mag, "19", "手把這時用右鍵射擊"); for (let i = 0; i < 4; i++) { await step(4); right(a); } assert.ok(+hud(a).mag < 17, "按住右鍵也能連射"); await step(9); a.inputInfo.lastInputModeUsed = "KeyboardAndMouse"; const n = +hud(a).mag; swing(a); await step(12); assert.equal(+hud(a).mag, n - 1);
+  await menu(a, 0, [1, 1, 4, 3, 0, 0]); assert.match(a.messages.at(-1), /同時指定/);
   await menu(a, 2, [1, 2, -3, 4, true, 90]); assert.equal(a.props["mch:left_hand"], true); assert.equal(a.props["mch:pos_y"], -3); assert.equal(a.fov, 90); await quit(a);
 });
 test("數字鍵 9：比賽中與比賽外都能重複開啟，同一次不重複", async () => {
   world.players = [new Player("A"), new Player("B")]; const [a] = world.players;
   const change = (from, to) => { a.selectedSlotIndex = to; world.afterEvents.playerHotbarSelectedSlotChange.fire({ player: a, previousSlotSelected: from, newSlotSelected: to }); };
-  queue.push(5); change(0, 8); await step(80); await untilLive(a); assert.equal(a.mode, "Adventure", "比賽外按 9 可以開始");
+  queue.push(5); change(0, 8); await step(80); await untilLive(a); assert.equal(a.mode, "Survival", "比賽外按 9 可以開始");
   for (let i = 0; i < 5; i++) {
     queue.push(2, [0, i, 0, 0, false, 70], "不應該用到"); change(0, 8); await step(6);
     assert.equal(a.selectedSlotIndex, 0); assert.equal(a.props["mch:pos_x"], i); assert.equal(queue.length, 1, "只開一次"); queue.length = 0;
@@ -141,8 +152,28 @@ test("拳頭二段跳與炸彈跳", async () => {
   a.isOnGround = true; a.selectedSlotIndex = 2; await step(2); jump(); assert.equal(a.knocks.length, 0, "地面上是普通跳躍");
   a.isOnGround = false; await step(5); jump(); jump(); assert.equal(a.knocks.length, 1, "空中只有一次"); assert.ok(a.knocks[0].v > 0.5);
   a.isOnGround = true; await step(2); a.selectedSlotIndex = 3; await step(15); a.knocks.length = 0;
-  a.view = { x: 0, y: -1, z: 0 }; use(a, true); await step(1); use(a, false);
+  a.view = { x: 0, y: -1, z: 0 }; swing(a); await step(1);
   const bomb = S.dimension.spawned.at(-1); assert.equal(bomb.typeId, "mch:bomb"); bomb.location = { ...a.location }; bomb.isOnGround = true; await step(3);
   assert.equal(bomb.isValid, false); assert.equal(a.knocks.length, 1); assert.ok(a.knocks[0].v > 0.8); assert.equal(b.knocks.length, 0); assert.equal(hud(a).hp, 150);
-  const n = S.dimension.spawned.length; use(a, true); await step(2); assert.equal(S.dimension.spawned.length, n, "冷卻中"); await quit(a);
+  const n = S.dimension.spawned.length; swing(a); await step(2); assert.equal(S.dimension.spawned.length, n, "冷卻中"); await quit(a);
+});
+test("介面：會隱藏的元件不能從自己裡面讀資料，否則永遠不會出現", () => {
+  const read = (p) => JSON.parse(fs.readFileSync(new URL("../packs/RP/" + p, import.meta.url), "utf8"));
+  let gated = 0;
+  const walk = (c, siblings) => {
+    const kids = (c.controls ?? []).map((k) => Object.entries(k)[0]);
+    for (const b of c.bindings ?? []) if (b.source_control_name) {
+      const sibling = !!b.resolve_sibling_scope;
+      if (b.target_property_name === "#visible") { gated++; assert.ok(sibling, "顯示條件要讀旁邊的資料"); }
+      assert.ok((sibling ? siblings : kids.map(([n]) => n)).includes(b.source_control_name), "找不到資料來源");
+    }
+    kids.forEach(([, k]) => walk(k, kids.map(([n]) => n)));
+  };
+  walk(read("ui/mch_hud.json").main, []); assert.equal(gated, 4);
+});
+test("第三人稱姿勢直接掛在玩家身上，屬性名稱都存在", () => {
+  const text = (p) => fs.readFileSync(new URL("../packs/" + p, import.meta.url), "utf8");
+  const client = text("RP/entity/player.entity.json"), props = JSON.parse(text("BP/entities/player.json"))["minecraft:entity"].description.properties;
+  for (const n of ["hold", "slide"]) assert.ok(client.includes(`animation.mch.player.${n}`));
+  for (const [, n] of (client + text("RP/attachables/mch_rifle.entity.json") + text("RP/animations/mch_rifle.animation.json")).matchAll(/q\.property\('(mch:\w+)'\)/g)) assert.ok(props[n]?.client_sync, n);
 });

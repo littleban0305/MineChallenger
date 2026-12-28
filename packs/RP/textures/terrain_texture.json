@@ -4,6 +4,9 @@
   "texture_data": {
     "mch_tile": {
       "textures": "textures/blocks/mch/tile"
+    },
+    "mch_clear": {
+      "textures": "textures/blocks/mch/clear"
     }
   }
 }

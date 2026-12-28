@@ -9,6 +9,33 @@
     "layer": 20,
     "controls": [
       {
+        "mch_data": {
+          "type": "panel",
+          "size": [
+            0,
+            0
+          ],
+          "property_bag": {
+            "#mch": ""
+          },
+          "bindings": [
+            {
+              "binding_name": "#hud_title_text_string"
+            },
+            {
+              "binding_name": "#hud_title_text_string",
+              "binding_name_override": "#mch",
+              "binding_condition": "visibility_changed"
+            },
+            {
+              "binding_type": "view",
+              "target_property_name": "#visible",
+              "source_property_name": "(not (#hud_title_text_string = #mch) and not ((#hud_title_text_string - 'MCHUD:') = #hud_title_text_string))"
+            }
+          ]
+        }
+      },
+      {
         "content": {
           "type": "panel",
           "size": [
@@ -16,33 +43,6 @@
             "100%"
           ],
           "controls": [
-            {
-              "mch_data": {
-                "type": "panel",
-                "size": [
-                  0,
-                  0
-                ],
-                "property_bag": {
-                  "#mch": ""
-                },
-                "bindings": [
-                  {
-                    "binding_name": "#hud_title_text_string"
-                  },
-                  {
-                    "binding_name": "#hud_title_text_string",
-                    "binding_name_override": "#mch",
-                    "binding_condition": "visibility_changed"
-                  },
-                  {
-                    "binding_type": "view",
-                    "target_property_name": "#visible",
-                    "source_property_name": "(not (#hud_title_text_string = #mch) and not ((#hud_title_text_string - 'MCHUD:') = #hud_title_text_string))"
-                  }
-                ]
-              }
-            },
             {
               "sight": {
                 "type": "image",
@@ -299,27 +299,12 @@
                   },
                   {
                     "name_0": {
-                      "type": "label",
-                      "anchor_from": "top_right",
-                      "anchor_to": "top_right",
-                      "offset": [
-                        -4,
-                        16
-                      ],
+                      "type": "panel",
                       "size": [
-                        "default",
-                        "default"
+                        "100%",
+                        "100%"
                       ],
                       "layer": 3,
-                      "text": "hud.mch.assault_rifle",
-                      "localize": true,
-                      "shadow": true,
-                      "font_scale_factor": 1.5,
-                      "color": [
-                        1,
-                        1,
-                        1
-                      ],
                       "controls": [
                         {
                           "mch_data": {
@@ -347,41 +332,52 @@
                               }
                             ]
                           }
-                        }
-                      ],
-                      "bindings": [
+                        },
                         {
-                          "binding_type": "view",
-                          "source_control_name": "mch_data",
-                          "source_property_name": "((('%.20s' * #mch) - ('%.19s' * #mch)) = '0')",
-                          "target_property_name": "#visible"
+                          "text": {
+                            "type": "label",
+                            "anchor_from": "top_right",
+                            "anchor_to": "top_right",
+                            "offset": [
+                              -4,
+                              16
+                            ],
+                            "size": [
+                              "default",
+                              "default"
+                            ],
+                            "layer": 1,
+                            "text": "hud.mch.assault_rifle",
+                            "localize": true,
+                            "shadow": true,
+                            "font_scale_factor": 1.5,
+                            "color": [
+                              1,
+                              1,
+                              1
+                            ],
+                            "bindings": [
+                              {
+                                "binding_type": "view",
+                                "source_control_name": "mch_data",
+                                "source_property_name": "((('%.20s' * #mch) - ('%.19s' * #mch)) = '0')",
+                                "target_property_name": "#visible",
+                                "resolve_sibling_scope": true
+                              }
+                            ]
+                          }
                         }
                       ]
                     }
                   },
                   {
                     "name_2": {
-                      "type": "label",
-                      "anchor_from": "top_right",
-                      "anchor_to": "top_right",
-                      "offset": [
-                        -4,
-                        16
-                      ],
+                      "type": "panel",
                       "size": [
-                        "default",
-                        "default"
+                        "100%",
+                        "100%"
                       ],
                       "layer": 3,
-                      "text": "hud.mch.fists",
-                      "localize": true,
-                      "shadow": true,
-                      "font_scale_factor": 1.5,
-                      "color": [
-                        1,
-                        1,
-                        1
-                      ],
                       "controls": [
                         {
                           "mch_data": {
@@ -409,41 +405,52 @@
                               }
                             ]
                           }
-                        }
-                      ],
-                      "bindings": [
+                        },
                         {
-                          "binding_type": "view",
-                          "source_control_name": "mch_data",
-                          "source_property_name": "((('%.20s' * #mch) - ('%.19s' * #mch)) = '2')",
-                          "target_property_name": "#visible"
+                          "text": {
+                            "type": "label",
+                            "anchor_from": "top_right",
+                            "anchor_to": "top_right",
+                            "offset": [
+                              -4,
+                              16
+                            ],
+                            "size": [
+                              "default",
+                              "default"
+                            ],
+                            "layer": 1,
+                            "text": "hud.mch.fists",
+                            "localize": true,
+                            "shadow": true,
+                            "font_scale_factor": 1.5,
+                            "color": [
+                              1,
+                              1,
+                              1
+                            ],
+                            "bindings": [
+                              {
+                                "binding_type": "view",
+                                "source_control_name": "mch_data",
+                                "source_property_name": "((('%.20s' * #mch) - ('%.19s' * #mch)) = '2')",
+                                "target_property_name": "#visible",
+                                "resolve_sibling_scope": true
+                              }
+                            ]
+                          }
                         }
                       ]
                     }
                   },
                   {
                     "name_3": {
-                      "type": "label",
-                      "anchor_from": "top_right",
-                      "anchor_to": "top_right",
-                      "offset": [
-                        -4,
-                        16
-                      ],
+                      "type": "panel",
                       "size": [
-                        "default",
-                        "default"
+                        "100%",
+                        "100%"
                       ],
                       "layer": 3,
-                      "text": "hud.mch.bomb",
-                      "localize": true,
-                      "shadow": true,
-                      "font_scale_factor": 1.5,
-                      "color": [
-                        1,
-                        1,
-                        1
-                      ],
                       "controls": [
                         {
                           "mch_data": {
@@ -471,14 +478,40 @@
                               }
                             ]
                           }
-                        }
-                      ],
-                      "bindings": [
+                        },
                         {
-                          "binding_type": "view",
-                          "source_control_name": "mch_data",
-                          "source_property_name": "((('%.20s' * #mch) - ('%.19s' * #mch)) = '3')",
-                          "target_property_name": "#visible"
+                          "text": {
+                            "type": "label",
+                            "anchor_from": "top_right",
+                            "anchor_to": "top_right",
+                            "offset": [
+                              -4,
+                              16
+                            ],
+                            "size": [
+                              "default",
+                              "default"
+                            ],
+                            "layer": 1,
+                            "text": "hud.mch.bomb",
+                            "localize": true,
+                            "shadow": true,
+                            "font_scale_factor": 1.5,
+                            "color": [
+                              1,
+                              1,
+                              1
+                            ],
+                            "bindings": [
+                              {
+                                "binding_type": "view",
+                                "source_control_name": "mch_data",
+                                "source_property_name": "((('%.20s' * #mch) - ('%.19s' * #mch)) = '3')",
+                                "target_property_name": "#visible",
+                                "resolve_sibling_scope": true
+                              }
+                            ]
+                          }
                         }
                       ]
                     }
@@ -1270,7 +1303,8 @@
               "binding_type": "view",
               "source_control_name": "mch_data",
               "source_property_name": "((('%.7s' * #mch) - ('%.6s' * #mch)) = '1')",
-              "target_property_name": "#visible"
+              "target_property_name": "#visible",
+              "resolve_sibling_scope": true
             }
           ]
         }

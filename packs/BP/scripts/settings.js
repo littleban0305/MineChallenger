@@ -2,9 +2,9 @@ import { ActionFormData, MessageFormData, ModalFormData } from "@minecraft/serve
 import { InputMode, system } from "@minecraft/server";
 import { VERSION } from "./version.js";
 
-/** 附加包能偵測到的按鈕。hold = 能知道何時放開。 */
+/** 附加包能偵測到的按鈕。hold = 能知道按住與放開。 */
 export const BUTTONS = {
-  attack: { hold: false, keyboard: "攻擊鍵（滑鼠左鍵）", gamepad: "攻擊鍵（RT）" },
+  attack: { hold: true, keyboard: "攻擊鍵（滑鼠左鍵）", gamepad: "攻擊鍵（RT）" },
   use: { hold: true, keyboard: "使用鍵（滑鼠右鍵）", gamepad: "使用鍵（LT）" },
   sneak: { hold: true, keyboard: "蹲下鍵（Shift）", gamepad: "蹲下鍵" },
   drop: { hold: false, keyboard: "丟棄鍵（Q）", gamepad: "丟棄鍵（十字鍵下）" },
@@ -14,17 +14,17 @@ export const BUTTONS = {
   key8: { hold: false, keyboard: "數字鍵 8" },
   key9: { hold: false, keyboard: "數字鍵 9" },
 };
-export const ACTIONS = { fire: "射擊", aim: "開鏡", reload: "換彈", slide: "滑鏟", menu: "開啟設定" };
+export const ACTIONS = { fire: "射擊", aim: "開鏡", reload: "換彈", slide: "滑鏟", inspect: "檢視武器", menu: "開啟設定" };
 const DEVICES = { auto: "自動偵測", keyboard: "鍵盤滑鼠", gamepad: "手把" };
 
-const FORMAT = 2; // 預設按鍵改過時加一，舊的按鍵設定會換成新的預設
+const FORMAT = 3; // 預設按鍵改過時加一，舊的按鍵設定會換成新的預設
 const DEFAULTS = {
   format: FORMAT,
   device: "auto",
   avatar: 0,
   binds: {
-    keyboard: { fire: "use", aim: "attack", reload: "drop", slide: "sneak", menu: "key9" },
-    gamepad: { fire: "use", aim: "attack", reload: "drop", slide: "sneak", menu: "none" },
+    keyboard: { fire: "attack", aim: "use", reload: "drop", slide: "sneak", inspect: "key5", menu: "key9" },
+    gamepad: { fire: "attack", aim: "use", reload: "drop", slide: "sneak", inspect: "none", menu: "none" },
   },
   view: { left: false, x: 0, y: 0, z: 0, fov: 0 }, // fov 0 = 使用遊戲本身的設定
 };
@@ -120,15 +120,13 @@ async function menu(player, game) {
   if (!r.canceled) await entries[r.selection][1]();
 }
 
-/** 射擊用「使用鍵」：只有它能知道按住與放開。實體左右鍵請在麥塊的設定裡對調。 */
-export const SWAP_HELP =
-  "想用滑鼠左鍵射擊，請先在麥塊的「設定 → 鍵盤與滑鼠」對調兩個按鍵：\n" +
-  "・使用物品／放置方塊 → 滑鼠左鍵\n・攻擊／破壞 → 滑鼠右鍵\n\n" +
-  "對調後：左鍵點一下單發、按住連射；右鍵點一下開鏡，再點一下關鏡。\n沒有對調時，左右鍵的功能相反。手把同理。";
+export const HELP =
+  "左鍵：點一下單發，按住連射\n右鍵：點一下開鏡，再點一下關閉\nQ：換彈　Shift：滑鏟\n數字鍵 5：檢視武器　數字鍵 9：設定\n" +
+  "如果之前在麥塊設定裡對調過左右鍵，請改回原廠設定。";
 
 async function helpForm(player) {
   const form = new MessageFormData().title("操作說明").button1("知道了").button2("關閉")
-    .body(SWAP_HELP + "\n\n蹲下鍵：滑鏟\n丟棄鍵：換彈\n第 3 格拳頭：在空中再按一次跳躍\n第 4 格炸彈：往腳邊丟，把自己炸飛");
+    .body(HELP + "\n\n第 3 格拳頭：在空中再按一次跳躍\n第 4 格炸彈：往腳邊丟，把自己炸飛");
   await show(form, player);
 }
 

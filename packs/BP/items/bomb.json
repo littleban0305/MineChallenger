@@ -15,26 +15,7 @@
       "minecraft:max_stack_size": 1,
       "minecraft:hand_equipped": true,
       "minecraft:can_destroy_in_creative": false,
-      "minecraft:should_despawn": false,
-      "minecraft:shooter": {
-        "ammunition": [
-          {
-            "item": "mch:unused_ammo",
-            "use_in_creative": false,
-            "search_inventory": false,
-            "use_offhand": false
-          }
-        ],
-        "max_draw_duration": 0,
-        "charge_on_draw": false,
-        "scale_power_by_draw_duration": false
-      },
-      "minecraft:use_modifiers": {
-        "use_duration": 72000,
-        "movement_modifier": 1.0,
-        "emit_vibrations": false,
-        "start_using": "always"
-      }
+      "minecraft:should_despawn": false
     }
   }
 }

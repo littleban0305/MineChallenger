@@ -2,7 +2,7 @@ import { world, system, GameMode, InputButton, InputPermissionCategory, EntitySw
 import { MATCH, RIFLE, BOMB, LOADOUT } from "./config.js";
 import { roundWinner } from "./logic.js";
 import { Fighter, buttonEvent } from "./fighter.js";
-import { openMenu, forget, SWAP_HELP } from "./settings.js";
+import { openMenu, forget, HELP } from "./settings.js";
 import { ensureArena, spawnPoint } from "./arena.js";
 
 const RETURN_KEY = "mch:return";
@@ -53,7 +53,7 @@ class Game {
       for (const p of players) {
         const { x, y, z } = p.location;
         p.setDynamicProperty(RETURN_KEY, JSON.stringify({ x, y, z, dimension: p.dimension.id, mode: p.getGameMode() }));
-        p.setGameMode(GameMode.Adventure);
+        p.setGameMode(GameMode.Survival);
         p.teleport(spawnPoint(arena, players.indexOf(p)).location, { dimension: spawnPoint(arena, 0).dimension });
       }
       await system.waitTicks(20); // 等傳送後的區塊載入
@@ -67,7 +67,7 @@ class Game {
       match.fighters.forEach((f) => f.enter());
       this.startRound();
       if (practice) tell("§a單人練習：靶子倒下後會自動恢復。輸入 /mch:menu 可以離開或調整設定。");
-      tell(`§7${SWAP_HELP}`);
+      tell(`§7${HELP}`);
     } catch (e) {
       console.error(`[MineChallenger] ${e}\n${e?.stack ?? ""}`);
       if (this.match) this.stop();
@@ -128,6 +128,7 @@ class Game {
 
     const live = m.phase === "live";
     for (const f of m.fighters) {
+      f.updateInput();
       const actions = [f.updateLoadout(), f.updateSlot()];
       if (actions.includes("menu")) openMenu(f.player, this).catch((e) => console.error(e));
     }
@@ -150,7 +151,6 @@ class Game {
 
     m.fighters.forEach((f) => {
       f.updateView();
-      f.updatePose(m.fighters.filter((o) => o !== f).map((o) => o.player));
       f.updateHud(m.time, m.sides.find((s) => s !== f));
     });
   }
@@ -255,39 +255,35 @@ system.runInterval(() => {
   }
 }, 1);
 
-const pressFor = (player, button) => {
+/** 對比賽中的玩家執行一個輸入；結果是「開啟設定」時開選單。 */
+const input = (player, act) => {
   const f = game.fighter(player);
-  if (f?.press(button) === "menu") openMenu(player, game).catch((e) => console.error(e));
+  if (f && act(f) === "menu") openMenu(player, game).catch((e) => console.error(e));
 };
 
 const SHOOT_SWINGS = [EntitySwingSource.Attack, EntitySwingSource.Mine, EntitySwingSource.None];
-world.afterEvents.playerSwingStart.subscribe((e) => { if (SHOOT_SWINGS.includes(e.swingSource)) pressFor(e.player, "attack"); });
+world.afterEvents.playerSwingStart.subscribe((e) => { if (SHOOT_SWINGS.includes(e.swingSource)) input(e.player, (f) => f.swing()); });
+world.afterEvents.playerStartBreakingBlock.subscribe((e) => input(e.player, (f) => f.startBreaking()));
+world.afterEvents.playerCancelBreakingBlock.subscribe((e) => input(e.player, (f) => f.stopBreaking()));
+// 比賽中不能破壞任何方塊。
+world.beforeEvents.playerBreakBlock.subscribe((e) => { if (game.isPlaying(e.player)) e.cancel = true; });
 world.afterEvents.playerButtonInput.subscribe((e) => {
   if (e.button === InputButton.Jump) {
     if (e.newButtonState === ButtonState.Pressed && game.match?.phase === "live") game.fighter(e.player)?.jump();
     return;
   }
   const [button, pressed] = buttonEvent(e);
-  if (pressed) pressFor(e.player, button);
+  if (pressed) input(e.player, (f) => f.press(button));
   else game.fighter(e.player)?.release(button);
 }, { buttons: [InputButton.Sneak, InputButton.Jump] });
-world.afterEvents.itemStartUse.subscribe((e) => {
-  const f = game.fighter(e.source);
-  if (f) f.useStartedAt = system.currentTick;
-  pressFor(e.source, "use");
+// 右鍵：對空中和對方塊按時，遊戲用不同事件通知；同一次只處理一遍。
+world.afterEvents.itemUse.subscribe((e) => input(e.source, (f) => f.useItem()));
+world.beforeEvents.playerInteractWithBlock.subscribe((e) => {
+  if (!game.isPlaying(e.player)) return;
+  e.cancel = true;
+  const { player } = e;
+  system.run(() => player.isValid && input(player, (f) => f.useItem()));
 });
-// 備援：若某個版本只通知「使用一次」而沒有「開始使用」，就改成點一下切換。
-world.afterEvents.itemUse.subscribe((e) => {
-  const at = system.currentTick, f = game.fighter(e.source);
-  if (!f) return;
-  system.runTimeout(() => {
-    if (f.useStartedAt >= at - 1 || !game.isPlaying(e.source)) return;
-    if (f.down.has("use")) f.release("use");
-    else pressFor(e.source, "use");
-  }, 2);
-});
-for (const signal of [world.afterEvents.itemReleaseUse, world.afterEvents.itemStopUse])
-  signal.subscribe((e) => game.fighter(e.source)?.release("use"));
 
 // 數字鍵 5～9：用切換事件即時處理。沒有在比賽時，按 9 也能開選單（從第 8 格捲過去的不算）。
 world.afterEvents.playerHotbarSelectedSlotChange.subscribe((e) => {

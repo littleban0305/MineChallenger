@@ -1,6 +1,6 @@
 // 一位玩家在比賽中的狀態：輸入、武器、移動、畫面。
-import { system, ButtonState, InputButton, HudElement, HudVisibility, ItemStack, EquipmentSlot, EasingType } from "@minecraft/server";
-import { RIFLE, MOVE, MATCH, FISTS, BOMB, LOADOUT, SLOPE_BLOCK } from "./config.js";
+import { system, BlockPermutation, ButtonState, InputButton, HudElement, HudVisibility, ItemStack, EquipmentSlot, EasingType } from "@minecraft/server";
+import { RIFLE, MOVE, MATCH, FISTS, BOMB, LOADOUT, SLOPE_BLOCK, SENSOR_BLOCK } from "./config.js";
 import { damageAt, spread, rayHitsBody, slideSpeed, encodeHud, blastPush, HUD_OFF } from "./logic.js";
 import { getSettings, actionFor, applyView, BUTTONS } from "./settings.js";
 
@@ -8,19 +8,28 @@ const RELOAD_TICKS = Math.ceil(RIFLE.reloadSeconds * 20 - 1e-6), DRAW_TICKS = Ma
 const HIDDEN_HUD = [HudElement.PaperDoll, HudElement.Armor, HudElement.ToolTips, HudElement.Hotbar, HudElement.Health, HudElement.ProgressBar,
   HudElement.Hunger, HudElement.AirBubbles, HudElement.HorseHealth, HudElement.StatusEffects, HudElement.ItemText];
 const DEFAULT_FOV = 70;
+const USE_GAP = 7; // 按住右鍵時，兩次通知之間最多隔幾 tick
 
 export class Fighter {
   constructor(player, index) {
     this.player = player;
     this.index = index;
     this.score = 0;
-    this.lastSwing = -Infinity;
+    this.pressedAt = -Infinity; // 攻擊鍵最後一次按下
+    this.breaking = false; //      遊戲回報「正在挖」= 左鍵按住中
+    this.breakEnd = -Infinity;
+    this.sensor = undefined; //    感應方塊目前的位置
+    this.sensorMoved = -Infinity;
+    this.lastUse = -Infinity;
+    this.useRepeats = false;
+    this.inspectEnd = 0;
     this.extraAt = -Infinity;
     this.extraSlotNo = undefined;
     this.down = new Set(); //     目前按住的（可偵測放開的）按鈕
     this.toggles = new Set(); //  用「點一下」切換的動作，例如把開鏡綁在 Q
     this.slot = 0;
     this.sentHud = "";
+    this.hudAt = 0;
     this.sent = {};
     this.resetRound();
   }
@@ -61,13 +70,13 @@ export class Fighter {
 
   leave() {
     const p = this.player;
+    this.releaseAttack();
     if (!p.isValid) return;
-    for (const k of ["aiming", "reloading", "firing", "sliding"]) p.setProperty(`mch:${k}`, false);
+    for (const k of ["aiming", "reloading", "firing", "sliding", "armed", "inspecting"]) p.setProperty(`mch:${k}`, false);
     p.onScreenDisplay.setTitle(HUD_OFF, { fadeInDuration: 0, stayDuration: 1, fadeOutDuration: 0 });
     p.onScreenDisplay.resetHudElementsVisibility();
     p.getComponent("minecraft:movement")?.resetToDefaultValue();
     p.camera.setFov();
-    p.playAnimation("animation.mch.player.aim", { controller: "mch.pose", stopExpression: "1", blendOutTime: 0 });
     this.clearLoadout();
   }
 
@@ -86,20 +95,15 @@ export class Fighter {
 
   // ------------------------------------------------------------ 輸入
   press(button) {
-    if (button === "attack") {
-      // 瞄著方塊按住攻擊鍵會連續收到揮動，只把第一次當成按下。
-      const gap = system.currentTick - this.lastSwing;
-      this.lastSwing = system.currentTick;
-      if (gap <= 6) return undefined;
-    }
     const action = actionFor(this.player, button);
     if (!action) return undefined;
     if (BUTTONS[button].hold) this.down.add(button);
-    else if (action === "aim") this.toggles.has("aim") ? this.toggles.delete("aim") : this.toggles.add("aim");
+    if (action === "aim") this.toggles.has("aim") ? this.toggles.delete("aim") : this.toggles.add("aim");
     if (action === "fire") {
       this.shotQueued = true;
       if (LOADOUT[this.slot] === BOMB.item) this.bombWanted = true;
     }
+    if (action === "inspect" && this.hasGun && !this.reloading && !this.aiming) this.inspectEnd = system.currentTick + RIFLE.inspectSeconds * 20;
     if (action === "reload") this.startReload();
     if (action === "slide") this.slideWanted = system.currentTick + MOVE.slideBufferTicks;
     return action;
@@ -107,8 +111,78 @@ export class Fighter {
 
   release(button) { this.down.delete(button); }
 
+  // 左鍵：遊戲只會通知「揮動」。要知道何時放開，就在眼睛的位置放一個看不見的感應方塊：
+  // 按住左鍵時遊戲會回報「開始挖」，放開時回報「取消挖」。
+  swing() {
+    if (this.breaking) return undefined; // 按住期間的重複揮動
+    this.pressedAt = system.currentTick;
+    return this.press("attack");
+  }
+
+  startBreaking() {
+    const fresh = !this.down.has("attack");
+    this.breaking = true;
+    if (!fresh) return undefined;
+    this.pressedAt = system.currentTick;
+    return this.press("attack");
+  }
+
+  stopBreaking() {
+    this.breaking = false;
+    this.breakEnd = system.currentTick;
+    if (system.currentTick - this.sensorMoved > 4) this.releaseAttack(); // 剛換位置造成的中斷不算放開
+  }
+
+  releaseAttack() {
+    this.down.delete("attack");
+    this.breaking = false;
+    this.moveSensor(undefined);
+  }
+
+  moveSensor(at) {
+    const old = this.sensor, dim = this.player.isValid ? this.player.dimension : old?.dim;
+    if (old && at && old.x === at.x && old.y === at.y && old.z === at.z) return;
+    try {
+      if (at) {
+        const free = dim.getBlock(at)?.typeId === "minecraft:air";
+        if (free) dim.setBlockPermutation(at, BlockPermutation.resolve(SENSOR_BLOCK));
+        this.sensor = free ? { ...at, dim } : undefined;
+        this.sensorMoved = system.currentTick;
+      } else this.sensor = undefined;
+      if (old && old.dim.getBlock(old)?.typeId === SENSOR_BLOCK) old.dim.setBlockPermutation(old, BlockPermutation.resolve("minecraft:air"));
+    } catch { this.sensor = undefined; } // 該處未載入
+  }
+
+  /** 右鍵：按住時遊戲會一直重複通知，只把第一次當成按下。 */
+  useItem() {
+    const now = system.currentTick, repeat = now - this.lastUse <= USE_GAP;
+    if (now !== this.lastUse && repeat) this.useRepeats = true;
+    this.lastUse = now;
+    if (repeat) return undefined;
+    this.useRepeats = false;
+    return this.press("use");
+  }
+
+  updateInput() {
+    const now = system.currentTick;
+    if (this.down.has("attack")) {
+      const waiting = Math.max(this.pressedAt + 8, this.breakEnd + 4); // 等不到「開始挖」= 只是點一下
+      if (!this.breaking && now > waiting) this.releaseAttack();
+      else if (actionFor(this.player, "attack") === "fire" && this.hasGun) {
+        const h = this.player.getHeadLocation();
+        this.moveSensor({ x: Math.floor(h.x), y: Math.floor(h.y), z: Math.floor(h.z) });
+      }
+    }
+    if (this.down.has("use") && now - this.lastUse > USE_GAP) this.release("use");
+  }
+
+  /** 確定還按著射擊鍵嗎？（剛按下、還不確定是不是點一下時回傳 false） */
+  get holdingFire() {
+    const by = (b) => this.down.has(b) && actionFor(this.player, b) === "fire";
+    return (by("attack") && (this.breaking || system.currentTick - this.breakEnd <= 4)) || (by("use") && this.useRepeats) || by("sneak");
+  }
+
   isHolding(action) {
-    for (const b of this.down) if (actionFor(this.player, b) === action) return true;
     return this.toggles.has(action);
   }
 
@@ -173,9 +247,9 @@ export class Fighter {
   /** 這個 tick 要不要開槍；回傳命中結果（可能為空）。targets: [{ feet, stance, ref }] */
   updateFire(targets) {
     const now = system.currentTick;
-    const held = this.isHolding("fire");
+    const held = [...this.down].some((b) => actionFor(this.player, b) === "fire");
     this.fireHeldSince = held ? (this.fireHeldSince ?? now) : undefined;
-    const auto = held && now - this.fireHeldSince >= RIFLE.holdTicks; // 點一下是單發，按住才連射
+    const auto = this.holdingFire && held && now - this.fireHeldSince >= RIFLE.holdTicks; // 點一下是單發，按住才連射
     this.triggerHeld = this.hasGun && (auto || this.shotQueued);
     if (!this.hasGun) this.shotQueued = false;
     if (!this.triggerHeld || now < this.nextShot) return undefined;
@@ -195,7 +269,7 @@ export class Fighter {
   shoot(targets) {
     const p = this.player, dim = p.dimension, from = p.getHeadLocation();
     const dir = spread(p.getViewDirection(), this.aiming ? RIFLE.aimSpreadDegrees : RIFLE.hipSpreadDegrees);
-    const wall = dim.getBlockFromRay(from, dir, { maxDistance: RIFLE.range, includePassableBlocks: false });
+    const wall = dim.getBlockFromRay(from, dir, { maxDistance: RIFLE.range, includePassableBlocks: false, excludeTypes: [SENSOR_BLOCK] });
     let reach = RIFLE.range, best;
     if (wall) {
       const b = wall.block.location, f = wall.faceLocation;
@@ -348,18 +422,11 @@ export class Fighter {
     this.applyFov();
     this.once("reloading", this.reloading, () => p.setProperty("mch:reloading", this.reloading));
     const firing = !!this.triggerHeld && !this.reloading && this.mag > 0 && system.currentTick >= this.readyAt;
+    if (this.inspectEnd && (this.aiming || this.reloading || this.triggerHeld || this.slide || !this.hasGun || system.currentTick >= this.inspectEnd)) this.inspectEnd = 0;
+    this.once("armed", this.hasGun, () => p.setProperty("mch:armed", this.hasGun)); // 第三人稱持槍姿勢
+    this.once("inspecting", this.inspectEnd > 0, () => p.setProperty("mch:inspecting", this.inspectEnd > 0));
     this.once("sliding", !!this.slide, () => p.setProperty("mch:sliding", !!this.slide));
     this.once("firing", firing, () => p.setProperty("mch:firing", firing));
-  }
-
-  /** 讓對手看到持槍／滑鏟姿勢。每 2 秒重送一次，避免對方剛載入時漏掉。 */
-  updatePose(others) {
-    const pose = this.slide ? "slide" : this.hasGun ? "aim" : "none";
-    if (!others.length || (this.sent.pose === pose && system.currentTick % 40 !== 0)) return;
-    this.sent.pose = pose;
-    this.player.playAnimation(`animation.mch.player.${pose === "none" ? "aim" : pose}`, {
-      controller: "mch.pose", players: others, blendOutTime: 0, stopExpression: pose === "none" ? "1" : "0",
-    });
   }
 
   /** 開鏡畫面：0 沒有，1/2 右手（靜止／後座），3/4 左手。直接畫在螢幕正中央。 */
@@ -374,8 +441,9 @@ export class Fighter {
       hp: this.health, enemyHp: enemy.health, score: this.score, enemyScore: enemy.score, time, slot: this.slot,
       sight: this.sightFrame(), mag: this.mag, reserve: this.reserve, avatar: getSettings(this.player).avatar, enemyAvatar: enemy.avatar,
     });
-    if (text === this.sentHud) return;
-    this.sentHud = text;
+    const now = system.currentTick;
+    if (text === this.sentHud && now - this.hudAt < 40) return; // 每 2 秒重送一次，避免漏掉
+    [this.sentHud, this.hudAt] = [text, now];
     this.player.onScreenDisplay.setTitle(text, { fadeInDuration: 0, stayDuration: 100, fadeOutDuration: 0 });
   }
 

@@ -16,15 +16,17 @@
       },
       "animations": {
         "first_person": "animation.mch.rifle.first_person",
-        "third_person": "animation.mch.rifle.third_person"
+        "third_person": "animation.mch.rifle.third_person",
+        "reload": "animation.mch.rifle.reload",
+        "inspect": "animation.mch.rifle.inspect"
       },
       "scripts": {
         "initialize": [
           "v.aim = 0.0;",
-          "v.reload = 0.0;",
           "v.kick = 0.0;",
           "v.slide = 0.0;",
-          "v.reload_t = 0.0;",
+          "v.work_t = 0.0;",
+          "v.s = 1.0;",
           "v.hand = 0.0;",
           "v.px = 0.0;",
           "v.py = 0.0;",
@@ -36,9 +38,9 @@
           "v.py = c.owning_entity->q.property('mch:pos_y');",
           "v.pz = c.owning_entity->q.property('mch:pos_z');",
           "v.aim = v.aim + (c.owning_entity->q.property('mch:aiming') - v.aim) * math.min(1.0, q.delta_time * 16.0);",
-          "v.reload = v.reload + (c.owning_entity->q.property('mch:reloading') - v.reload) * math.min(1.0, q.delta_time * 10.0);",
           "v.slide = v.slide + (c.owning_entity->q.property('mch:sliding') - v.slide) * math.min(1.0, q.delta_time * 18.0);",
-          "v.reload_t = c.owning_entity->q.property('mch:reloading') ? v.reload_t + q.delta_time : 0.0;",
+          "v.s = v.hand ? -1.0 : 1.0;",
+          "v.work_t = (c.owning_entity->q.property('mch:reloading') || c.owning_entity->q.property('mch:inspecting')) ? v.work_t + q.delta_time : 0.0;",
           "v.kick = c.owning_entity->q.property('mch:firing') ? math.abs(math.sin(q.life_time * 1800.0)) : 0.0;"
         ],
         "animate": [
@@ -47,6 +49,12 @@
           },
           {
             "third_person": "!c.is_first_person"
+          },
+          {
+            "reload": "c.is_first_person && c.owning_entity->q.property('mch:reloading')"
+          },
+          {
+            "inspect": "c.is_first_person && c.owning_entity->q.property('mch:inspecting') && !c.owning_entity->q.property('mch:reloading')"
           }
         ]
       },

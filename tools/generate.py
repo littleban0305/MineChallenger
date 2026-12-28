@@ -161,6 +161,18 @@ def arm(shoulder, hand, thick):
     return cubes
 
 
+HAND = [1.7, 2.2, 10.5]            # supporting hand, relative to the grip
+MAG = [0, -1.3, 5.2]               # middle of the magazine, relative to the grip
+HELD = [0, 2.4, 1.2]               # the spare magazine stands on top of the hand
+
+
+def support(side, sx, grip):
+    hand = [grip[0] + sx * HAND[0], grip[1] + HAND[1], grip[2] + HAND[2]]
+    spare = move(magazine_cubes(FP), [hand[i] - MAG[i] + HELD[i] for i in range(3)])
+    return [{"name": f"fp_sup_{side}", "parent": "fp_gun", "pivot": hand, "cubes": arm([grip[0] + sx * 14.1, 4, 3], hand, 4.4)},
+            {"name": f"fp_new_{side}", "parent": f"fp_sup_{side}", "pivot": hand, "cubes": spare}]
+
+
 def rifle_geometry():
     grip = [GUN_POS[0], EYE + GUN_POS[1], GUN_POS[2]]
     gun = move(rifle_cubes(FP), grip)
@@ -173,15 +185,13 @@ def rifle_geometry():
         {"name": "rightArm", "parent": "body", "pivot": [-5, 22, 0]},
         {"name": "rightItem", "parent": "rightArm", "pivot": [-6, 15, 1]},
         {"name": "fp_view", "parent": "body", "pivot": [0, 24, 0]},
-        {"name": "fp_gun", "parent": "fp_view", "pivot": grip, "cubes": gun},
+        {"name": "fp_rig", "parent": "fp_view", "pivot": grip},
+        {"name": "fp_gun", "parent": "fp_rig", "pivot": grip, "cubes": gun},
         {"name": "fp_mag", "parent": "fp_gun", "pivot": grip, "cubes": mag},
-        # Supporting arm to the handguard, trigger arm to the grip; mirrored for left-handed view.
-        {"name": "fp_arms_right", "parent": "fp_gun", "pivot": grip,
-         "cubes": arm([-8.5, 4, 3], [grip[0] - 1.7, grip[1] + 2.2, grip[2] + 10.5], 4.4)
-                + arm([.6, 2, 3], [grip[0] - .4, grip[1] - 1.2, grip[2] + .4], 2.8)},
-        {"name": "fp_arms_left", "parent": "fp_gun", "pivot": grip,
-         "cubes": arm([2 * grip[0] + 8.5, 4, 3], [grip[0] + 1.7, grip[1] + 2.2, grip[2] + 10.5], 4.4)
-                + arm([2 * grip[0] - .6, 2, 3], [grip[0] + .4, grip[1] - 1.2, grip[2] + .4], 2.8)},
+        # Trigger arm at the grip, supporting arm at the handguard; mirrored for the left-handed view.
+        {"name": "fp_arms_right", "parent": "fp_gun", "pivot": grip, "cubes": arm([.6, 2, 3], [grip[0] - .4, grip[1] - 1.2, grip[2] + .4], 2.8)},
+        {"name": "fp_arms_left", "parent": "fp_gun", "pivot": grip, "cubes": arm([2 * grip[0] - .6, 2, 3], [grip[0] + .4, grip[1] - 1.2, grip[2] + .4], 2.8)},
+        *(bone for side, sx in (("right", -1), ("left", 1)) for bone in support(side, sx, grip)),
         {"name": "tp_gun", "parent": "rightItem", "pivot": [-6, 13, 0], "rotation": [-90, -180, 0],
          "cubes": move(rifle_cubes(TP) + magazine_cubes(TP), [-6, 13, 0])},
     ]
@@ -193,6 +203,80 @@ def rifle_geometry():
             "bones": bones}]}))
 
 
+def hand_work():
+    """Reload and inspection, timed from the owner's screen recording. Times in seconds, values for the right-handed view."""
+    side = lambda v: f"{v} * v.s" if v else 0
+    keys = lambda rows: {f"{at:.2f}": [side(x), y, z] for at, x, y, z in rows}              # position: mirror left/right
+    turn = lambda rows: {f"{at:.2f}": [x, side(y), side(z)] for at, x, y, z in rows}         # rotation: mirror yaw and roll
+    # the hand carries the spare magazine into the magazine well
+    seat = (MAG[0] + HAND[0], MAG[1] - HAND[1] - HELD[1], MAG[2] - HAND[2] - HELD[2])
+    out_ = (seat[0] - 2.4, seat[1] - 3.2, seat[2])
+    def show(rows): return {f"{at:.2f}": [v] * 3 for at, v in rows}
+    def anim(length, gun_p, gun_r, sup_p, sup_r, mag, spare, drop, twist):
+        bones = {"fp_gun": {"position": keys(gun_p), "rotation": turn(gun_r)}, "fp_mag": {"scale": show(mag), "position": keys(drop)}}
+        for s in ("right", "left"):
+            bones[f"fp_sup_{s}"] = {"position": keys(sup_p), "rotation": turn(sup_r)}
+            bones[f"fp_new_{s}"] = {"scale": show(spare), "rotation": turn(twist)}
+        return {"loop": "hold_on_last_frame", "animation_length": length, "anim_time_update": "v.work_t", "bones": bones}
+    return {
+        "animation.mch.rifle.reload": anim(1.6,
+            [(0, 0, 0, 0), (.15, -.6, 1.6, 1), (.4, -1.6, 2.6, 3), (.8, -1.6, 2.8, 3), (.95, -2.2, 2.2, 3), (1.2, -1.2, 1.4, 2), (1.6, 0, 0, 0)],
+            [(0, 0, 0, 0), (.15, -14, -8, 14), (.4, -22, -26, 34), (.8, -20, -28, 36), (.95, -12, -34, 40), (1.2, -10, -14, 18), (1.6, 0, 0, 0)],
+            [(0, 0, 0, 0), (.15, -3, -5, -4), (.4, -5, -13, -8), (.55, -4, -8, -6), (.72, *out_), (.88, *seat), (1.05, *seat), (1.3, -1.5, -2, -2), (1.6, 0, 0, 0)],
+            [(0, 0, 0, 0), (.4, 14, 10, 0), (.75, 0, 6, 0), (.88, 0, 0, 0), (1.6, 0, 0, 0)],
+            [(0, 1), (.44, 1), (.45, 0), (.87, 0), (.88, 1), (1.6, 1)],
+            [(0, 0), (.44, 0), (.45, 1), (.87, 1), (.88, 0), (1.6, 0)],
+            [(0, 0, 0, 0), (.2, 0, 0, 0), (.44, -1, -9, -1), (.46, 0, 0, 0), (1.6, 0, 0, 0)],
+            [(0, 0, 0, 0), (.45, 20, -20, 24), (.72, 8, 0, 8), (.88, 0, 0, 0), (1.6, 0, 0, 0)]),
+        "animation.mch.rifle.inspect": anim(5.0,
+            [(0, 0, 0, 0), (.3, -1.4, 2.4, 3), (.7, -1.2, 2.4, 3), (2.4, -1, 2.6, 3), (2.7, -1.4, 2.4, 3), (3.1, -.8, 1.4, 2), (3.5, -2.6, -.6, 5), (4.5, -2.6, -.4, 5), (5, 0, 0, 0)],
+            [(0, 0, 0, 0), (.3, -14, -24, 32), (.7, -14, -24, 32), (2.4, -16, -26, 34), (2.7, -14, -24, 32), (3.1, 0, -8, 0), (3.5, 16, -4, -62), (4.5, 18, -2, -68), (5, 0, 0, 0)],
+            [(0, 0, 0, 0), (.3, *seat), (.6, *seat), (.8, *out_), (1.1, -4.4, -4.6, -7), (2.2, -4.4, -4.2, -7), (2.4, *out_), (2.6, *seat), (2.9, *seat), (3.3, -3, -6, -5), (4.5, -3, -6, -5), (5, 0, 0, 0)],
+            [(0, 0, 0, 0), (.8, 0, 0, 0), (1.1, 6, 14, 0), (2.2, 6, 14, 0), (2.4, 0, 0, 0), (5, 0, 0, 0)],
+            [(0, 1), (.6, 1), (.61, 0), (2.59, 0), (2.6, 1), (5, 1)],
+            [(0, 0), (.6, 0), (.61, 1), (2.59, 1), (2.6, 0), (5, 0)],
+            [(0, 0, 0, 0), (5, 0, 0, 0)],
+            [(0, 0, 0, 0), (.8, 0, 0, 0), (1.2, -10, 40, -18), (1.7, -10, -50, 14), (2.2, -4, 10, 0), (2.4, 0, 0, 0), (5, 0, 0, 0)])}
+
+
+def player_client():
+    """The vanilla player with rifle poses added, so that everyone (the owner in third person too) sees them."""
+    d = json.loads((ROOT / "tools/vanilla/player.entity.json").read_text(encoding="utf-8"))
+    desc = d["minecraft:client_entity"]["description"]
+    P = lambda n: f"q.property('mch:{n}')"
+    smooth = lambda var, target, rate: f"{var} = {var} + ({target} - {var}) * math.min(1.0, q.delta_time * {rate});"
+    names = ("aim", "slide", "reload", "inspect")
+    desc["scripts"]["initialize"] += [f"v.mch_{n} = 0.0;" for n in names] + ["v.mch_t = 0.0;", "v.mch_kick = 0.0;"]
+    desc["scripts"]["pre_animation"] += [
+        *(smooth(f"v.mch_{n}", P(p), 12.0) for n, p in zip(names, ("aiming", "sliding", "reloading", "inspecting"))),
+        f"v.mch_t = {P('reloading')} ? v.mch_t + q.delta_time : 0.0;",
+        f"v.mch_kick = {P('firing')} ? math.abs(math.sin(q.life_time * 1800.0)) : 0.0;"]
+    away = "!v.is_first_person && !v.map_face_icon && q.is_alive"
+    desc["animations"].update({"mch_hold": "animation.mch.player.hold", "mch_slide": "animation.mch.player.slide"})
+    desc["scripts"]["animate"] += [{"mch_slide": f"{away} && {P('sliding')}"}, {"mch_hold": f"{away} && {P('armed')}"}]
+    out(RP / "entity/player.entity.json", d)
+    look = "math.clamp(q.target_x_rotation, -60.0, 60.0) - q.is_sneaking * (1.0 - v.mch_slide) * 28.0 + v.mch_slide * 40.0"
+    turned = "math.clamp(q.target_y_rotation, -50.0, 50.0)"
+    out(RP / "animations/mch_player.animation.json", {"format_version": "1.10.0", "animations": {
+        # Hip: elbows low, rifle across the chest. Aiming: both arms up, rifle at eye height.
+        "animation.mch.player.hold": {"loop": True, "override_previous_animation": True, "bones": {
+            "rightarm": {
+                "rotation": [f"-72.0 - v.mch_aim * 20.0 + {look} - v.mch_reload * 14.0 - v.mch_inspect * 12.0 - v.mch_kick * 5.0",
+                             f"{turned} - 14.0 + v.mch_aim * 6.0 - (v.mch_reload + v.mch_inspect) * 16.0", 0],
+                "position": [0, 0, "v.mch_kick * 0.6"]},
+            "leftarm": {
+                "rotation": [f"-76.0 - v.mch_aim * 14.0 + {look} + v.mch_reload * (24.0 + math.sin(v.mch_t * 450.0) * 26.0) - v.mch_inspect * 14.0",
+                             f"{turned} + 40.0 - v.mch_aim * 4.0 - v.mch_reload * 10.0", 0],
+                "position": [0, 0, "v.mch_kick * 0.6"]}}},
+        # Feet first, leaning back, one leg stretched out.
+        "animation.mch.player.slide": {"loop": True, "override_previous_animation": True, "bones": {
+            "root": {"position": [0, 1.5, 4], "rotation": [-58, 0, 0]},
+            "body": {"rotation": [0, 0, 0]},
+            "head": {"rotation": [f"40.0 + q.target_x_rotation * 0.5", "q.target_y_rotation", 0]},
+            "leftarm": {"rotation": [20, 0, -38]}, "rightarm": {"rotation": [-24, 0, 12]},
+            "rightleg": {"rotation": [-30, 6, 0]}, "leftleg": {"rotation": [-6, -6, 0]}}}}})
+
+
 def rifle_client():
     P = lambda n: f"c.owning_entity->q.property('mch:{n}')"
     # Aiming puts the ring sights exactly on the screen centre: x 0, sight height = eye height.
@@ -202,19 +286,22 @@ def rifle_client():
         "format_version": "1.10.0",
         "animations": {
             "animation.mch.rifle.first_person": {"loop": True, "bones": {
-                "fp_gun": {
+                "fp_rig": {
                     "position": [
                         f"math.lerp(v.hand ? {-2 * GUN_POS[0]} : 0.0, {ads[0]}, v.aim) + v.px * (1.0 - v.aim)",
-                        f"v.aim * {ads[1]} + v.py * (1.0 - v.aim) - v.reload * 1.6 - v.slide * 1.2",
+                        f"v.aim * {ads[1]} + v.py * (1.0 - v.aim) - v.slide * 1.2",
                         f"v.aim * {ads[2]} + v.pz * (1.0 - v.aim) - v.kick * 0.7"],
-                    "rotation": [f"{GUN_ROT[0]} * (1.0 - v.aim) + v.kick * 1.2 - v.reload * 14.0",
+                    "rotation": [f"{GUN_ROT[0]} * (1.0 - v.aim) + v.kick * 1.2",
                                  f"(v.hand ? {-GUN_ROT[1]} : {GUN_ROT[1]}) * (1.0 - v.aim)",
-                                 "(v.reload * 12.0 + v.slide * 24.0) * (v.hand ? -1.0 : 1.0)"],
+                                 "v.slide * 24.0 * (v.hand ? -1.0 : 1.0)"],
                     "scale": "v.aim > 0.6 ? 0.0 : 1.0"},
-                "fp_mag": {"position": [0, "-v.reload * 5.0 * math.abs(math.sin(v.reload_t * 115.0))", 0]},
                 "fp_arms_right": {"scale": "v.hand ? 0.0 : 1.0"},
                 "fp_arms_left": {"scale": "v.hand ? 1.0 : 0.0"},
+                "fp_sup_right": {"scale": "v.hand ? 0.0 : 1.0"},
+                "fp_sup_left": {"scale": "v.hand ? 1.0 : 0.0"},
+                **{f"fp_new_{s}": {"scale": f"({P('reloading')} || {P('inspecting')}) ? 1.0 : 0.0"} for s in ("right", "left")},
                 "tp_gun": {"scale": 0}}},
+            **hand_work(),
             "animation.mch.rifle.third_person": {"loop": True, "bones": {"fp_view": {"scale": 0}}}}}))
     smooth = lambda var, target, rate: f"{var} = {var} + ({target} - {var}) * math.min(1.0, q.delta_time * {rate});"
     out(RP / "attachables/mch_rifle.entity.json", {
@@ -225,28 +312,21 @@ def rifle_client():
             "textures": {"default": "textures/entity/mch/rifle", "enchanted": "textures/misc/enchanted_item_glint"},
             "geometry": {"default": "geometry.mch.rifle"},
             "animations": {"first_person": "animation.mch.rifle.first_person",
-                           "third_person": "animation.mch.rifle.third_person"},
+                           "third_person": "animation.mch.rifle.third_person",
+                           "reload": "animation.mch.rifle.reload", "inspect": "animation.mch.rifle.inspect"},
             "scripts": {
-                "initialize": ["v.aim = 0.0;", "v.reload = 0.0;", "v.kick = 0.0;", "v.slide = 0.0;", "v.reload_t = 0.0;",
+                "initialize": ["v.aim = 0.0;", "v.kick = 0.0;", "v.slide = 0.0;", "v.work_t = 0.0;", "v.s = 1.0;",
                                "v.hand = 0.0;", "v.px = 0.0;", "v.py = 0.0;", "v.pz = 0.0;"],
                 "pre_animation": [
                     f"v.hand = {P('left_hand')};", f"v.px = {P('pos_x')};", f"v.py = {P('pos_y')};", f"v.pz = {P('pos_z')};",
-                    smooth("v.aim", P("aiming"), 16.0), smooth("v.reload", P("reloading"), 10.0), smooth("v.slide", P("sliding"), 18.0),
-                    f"v.reload_t = {P('reloading')} ? v.reload_t + q.delta_time : 0.0;",
+                    smooth("v.aim", P("aiming"), 16.0), smooth("v.slide", P("sliding"), 18.0),
+                    "v.s = v.hand ? -1.0 : 1.0;",
+                    f"v.work_t = ({P('reloading')} || {P('inspecting')}) ? v.work_t + q.delta_time : 0.0;",
                     f"v.kick = {P('firing')} ? math.abs(math.sin(q.life_time * 1800.0)) : 0.0;"],
-                "animate": [{"first_person": "c.is_first_person"}, {"third_person": "!c.is_first_person"}]},
+                "animate": [{"first_person": "c.is_first_person"}, {"third_person": "!c.is_first_person"},
+                            {"reload": f"c.is_first_person && {P('reloading')}"},
+                            {"inspect": f"c.is_first_person && {P('inspecting')} && !{P('reloading')}"}]},
             "render_controllers": ["controller.render.item_default"]}}})
-    # Poses other players see. Played by the script on the player's own skeleton.
-    out(RP / "animations/mch_player.animation.json", {
-        "format_version": "1.10.0",
-        "animations": {
-            "animation.mch.player.aim": {"loop": True, "override_previous_animation": True, "bones": {
-                "rightarm": {"rotation": ["q.target_x_rotation - 90.0", "q.target_y_rotation - 5.0", 0]},
-                "leftarm": {"rotation": ["q.target_x_rotation - 85.0", "q.target_y_rotation + 32.0", 0]}}},
-            "animation.mch.player.slide": {"loop": True, "override_previous_animation": True, "bones": {
-                "root": {"position": [0, 1, 6], "rotation": [-66, 0, 0]},
-                "rightarm": {"rotation": [-24, -5, 0]}, "leftarm": {"rotation": [-20, 32, 0]},
-                "rightleg": {"rotation": [-18, 5, 0]}, "leftleg": {"rotation": [-24, -5, 0]}}}}})
 
 
 # ---------------------------------------------------------------- fists and bomb
@@ -333,7 +413,7 @@ def blocks():
         d.rectangle([a, 0, b, 3], fill="#6E707E"); d.rectangle([0, a, 3, b], fill="#6E707E")
     p = RP / "textures/blocks/mch/tile.png"; p.parent.mkdir(parents=True, exist_ok=True); im.save(p)
     out(RP / "textures/terrain_texture.json", {"resource_pack_name": "mch", "texture_name": "atlas.terrain",
-        "texture_data": {"mch_tile": {"textures": "textures/blocks/mch/tile"}}})
+        "texture_data": {"mch_tile": {"textures": "textures/blocks/mch/tile"}, "mch_clear": {"textures": "textures/blocks/mch/clear"}}})
     base = {"minecraft:light_emission": 15, "minecraft:destructible_by_explosion": False,
             "minecraft:destructible_by_mining": {"base_time_to_destroy": 1.5},
             "minecraft:material_instances": {"*": {"texture": "mch_tile", "render_method": "opaque"}}}
@@ -350,6 +430,18 @@ def blocks():
         "permutations": [{"condition": f"q.block_state('minecraft:cardinal_direction') == '{n}'",
                           "components": {"minecraft:transformation": {"rotation": [0, r, 0]}}}
                          for n, r in (("south", 0), ("east", 90), ("north", 180), ("west", -90))]}})
+    # Invisible, walk-through block used to notice how long the attack button is held.
+    Image.new("RGBA", (16, 16), (0, 0, 0, 0)).save(RP / "textures/blocks/mch/clear.png")
+    out(BP / "blocks/trigger.json", {"format_version": "1.26.70", "minecraft:block": {
+        "description": {"identifier": "mch:trigger", "menu_category": {"category": "none"}},
+        "components": {"minecraft:light_dampening": 0, "minecraft:collision_box": False, "minecraft:selection_box": True,
+                       "minecraft:destructible_by_explosion": False, "minecraft:destructible_by_mining": {"base_time_to_destroy": 100000.0},
+                       "minecraft:geometry": "geometry.mch.trigger",
+                       "minecraft:destruction_particles": {"texture": "mch_clear", "particle_count": 0},
+                       "minecraft:material_instances": {"*": {"texture": "mch_clear", "render_method": "alpha_test", "ambient_occlusion": 0.0}}}}})
+    out(RP / "models/blocks/mch_trigger.geo.json", {"format_version": "1.16.0", "minecraft:geometry": [{
+        "description": {"identifier": "geometry.mch.trigger", "texture_width": 16, "texture_height": 16},
+        "bones": [{"name": "dot", "pivot": [0, 0, 0], "cubes": [{"origin": [-8, 0, -8], "size": [.1, .1, .1], "uv": [0, 0]}]}]}]})
     uv = lambda w, h: {"uv": [0, 0], "uv_size": [w, h]}
     out(RP / "models/blocks/mch_slope.geo.json", {"format_version": "1.16.0", "minecraft:geometry": [{
         "description": {"identifier": "geometry.mch.slope", "texture_width": 16, "texture_height": 16,
@@ -390,17 +482,8 @@ def items():
             "components": {
                 "minecraft:icon": f"mch_{name}", "minecraft:display_name": {"value": f"item.mch:{name}"},
                 "minecraft:max_stack_size": 1, "minecraft:hand_equipped": True, "minecraft:can_destroy_in_creative": False,
-                "minecraft:should_despawn": False,
-                # A shooter whose ammunition never exists: it only gives us press/release of the use button.
-                "minecraft:shooter": {"ammunition": [{"item": "mch:unused_ammo", "use_in_creative": False,
-                                                      "search_inventory": False, "use_offhand": False}],
-                                      "max_draw_duration": 0, "charge_on_draw": False, "scale_power_by_draw_duration": False},
-                "minecraft:use_modifiers": {"use_duration": 72000, "movement_modifier": 1.0,
-                                            "emit_vibrations": False, "start_using": "always"}}}})
-    out(BP / "items/unused_ammo.json", {"format_version": "1.26.70", "minecraft:item": {
-        "description": {"identifier": "mch:unused_ammo", "menu_category": {"category": "none"}},
-        "components": {"minecraft:icon": "mch_assault_rifle",
-                       "minecraft:projectile": {"projectile_entity": "minecraft:snowball", "minimum_critical_power": 1.0}}}})
+                # No shooter / use_modifiers: while an item is "in use" the game ignores the attack button.
+                "minecraft:should_despawn": False}}})
     out(RP / "textures/item_texture.json", {"resource_pack_name": "mch", "texture_name": "atlas.items",
         "texture_data": {f"mch_{n}": {"textures": f"textures/items/mch/{n}"} for n in names}})
 
@@ -566,6 +649,8 @@ def hud_layout():
          "source_property_name": f"(not (#hud_title_text_string = #mch) and not ((#hud_title_text_string - '{PREFIX}') = #hud_title_text_string))"}]}}
     view = lambda src, dst: {"binding_type": "view", "source_control_name": "mch_data",
                              "source_property_name": src, "target_property_name": dst}
+    # The game skips every binding below a hidden control. Whatever is shown or hidden must therefore read a SIBLING.
+    beside = lambda src: {**view(src, "#visible"), "resolve_sibling_scope": True}
     at = lambda a, off, size, layer: {"anchor_from": a, "anchor_to": a, "offset": off, "size": size, "layer": layer}
 
     def image(tex, where, dyn=None):
@@ -573,12 +658,11 @@ def hud_layout():
         if dyn: c.update(texture="#texture", controls=[data], bindings=[view(f"('{tex}' + {field(dyn)})", "#texture")])
         return c
 
-    def label(dyn, where, align="center", scale=1.0, color=(1, 1, 1), shadow=False, visible=None):
+    def label(dyn, where, align="center", scale=1.0, color=(1, 1, 1), shadow=False, ):
         where = dict(where)
         c = {"type": "label", **where, "text": "#text", "text_alignment": align, "color": list(color), "shadow": shadow,
              "font_scale_factor": scale, "font_type": "smooth", "controls": [data],
              "bindings": [view(f"({field(dyn)} - '_')", "#text")]}
-        if visible: c["bindings"].append(view(visible, "#visible"))
         return c
 
     T = "textures/ui/mch/"
@@ -594,17 +678,18 @@ def hud_layout():
     out(RP / "ui/mch_hud.json", {
         "namespace": "mch_hud",
         "main": {"type": "panel", "size": ["100%", "100%"], "layer": 20, "controls": [
+            data,
             {"content": {"type": "panel", "size": ["100%", "100%"], "controls": [
-                data,
                 {"sight": image(T + "aim_", {"anchor_from": "center", "anchor_to": "center", "size": ["177.78%y", "100%"], "layer": 0}, "sight")},
                 {"health": {"type": "panel", **at("bottom_left", [8, -8], [150, 19], 1), "controls": [
                     {"bar": image(T + "hp_", at("center", [0, 0], ["100%", "100%"], 1), "hpA")},
                     {"num": label("hpA", at("right_middle", [-17, 1], [40, 10], 2), "right", 1.1, shadow=True)}]}},
                 {"hotbar": {"type": "panel", **at("bottom_right", [-4, -4], [156, 78], 1), "controls": [
                     {"bg": image(T + "hotbar_", at("center", [0, 0], ["100%", "100%"], 1), "sel")},
-                    *({f"name_{slot}": {"type": "label", **at("top_right", [-4, 16], ["default", "default"], 3), "text": f"hud.mch.{name}",
-                               "localize": True, "shadow": True, "font_scale_factor": 1.5, "color": [1, 1, 1], "controls": [data],
-                               "bindings": [view(f"({field('sel')} = '{slot}')", "#visible")]}}
+                    *({f"name_{slot}": {"type": "panel", "size": ["100%", "100%"], "layer": 3, "controls": [data, {
+                        "text": {"type": "label", **at("top_right", [-4, 16], ["default", "default"], 1), "text": f"hud.mch.{name}",
+                                 "localize": True, "shadow": True, "font_scale_factor": 1.5, "color": [1, 1, 1],
+                                 "bindings": [beside(f"({field('sel')} = '{slot}')")]}}]}}
                       for slot, name in ((0, "assault_rifle"), (2, "fists"), (3, "bomb"))),
                     {"mag": label("mag", at("bottom_right", [-121, -4], [24, 14], 3), "right", 1.4, shadow=True)},
                     {"res": label("res", at("bottom_right", [-104, -5], [16, 9], 3), "right", .85, shadow=True)}]}},
@@ -614,7 +699,7 @@ def hud_layout():
                         {"bg": image(T + "timer", at("center", [0, 0], ["100%", 36], 1))},
                         {"time": label("time", at("center", [11, 1], [48, 14], 2), "center", 1.6)}]}},
                     {"gap2": {"type": "panel", "size": [8, 1]}}, {"enemy": card("B")}]}}],
-                "bindings": [view(f"({field('on')} = '1')", "#visible")]}}]}})
+                "bindings": [beside(f"({field('on')} = '1')")]}}]}})
     out(RP / "ui/_ui_defs.json", {"ui_defs": ["ui/mch_hud.json"]})
     out(RP / "ui/hud_screen.json", {
         "namespace": "hud",
@@ -645,7 +730,7 @@ def meta():
         "dependencies": [{"uuid": ids["bp"], "version": VERSION}]})
     texts = {"pack.name": f"我的挑戰者 MineChallenger v{VERSION_TEXT}", "pack.description": "第一人稱 1v1 對戰：突擊步槍、滑鏟與斜坡跳"}
     game = {"item.mch:assault_rifle": "突擊步槍", "hud.mch.assault_rifle": "突擊步槍", "item.mch:fists": "拳頭", "hud.mch.fists": "拳頭", "item.mch:bomb": "炸彈", "hud.mch.bomb": "炸彈",
-            "entity.mch:bomb.name": "炸彈", "item.mch:unused_ammo": "（內部使用）",
+            "entity.mch:bomb.name": "炸彈",
             "tile.mch:tile.name": "場地方塊", "tile.mch:slope.name": "斜坡", "entity.mch:dummy.name": "練習靶"}
     (BP / "scripts/version.js").write_text(f'// 由 tools/generate.py 產生\nexport const VERSION = "{VERSION_TEXT}";\n', encoding="utf-8")
     for pack, t in ((BP, texts), (RP, {**texts, **game})):
@@ -656,5 +741,5 @@ def meta():
 
 
 if __name__ == "__main__":
-    gun_texture(); rifle_geometry(); rifle_client(); hand_items(); blocks(); items(); hud_layout(); meta(); dummy(); hud_art()
+    gun_texture(); rifle_geometry(); rifle_client(); player_client(); hand_items(); blocks(); items(); hud_layout(); meta(); dummy(); hud_art()
     print("generated")

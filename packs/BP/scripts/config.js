@@ -19,7 +19,8 @@ export const RIFLE = {
   falloffEnd: 40, //            這個距離以外是最低傷害
   range: 100,
   aimMoveMultiplier: 0.6, //    開鏡時移動再乘上 0.6
-  aimZoom: 1.4, //              開鏡放大倍率
+  aimZoom: 2.2, //              開鏡放大倍率（從製作者影片量出來的）
+  inspectSeconds: 5, //         檢視武器動作的長度（照製作者影片）
 };
 
 /** 【規格書】回合規則 */
@@ -61,4 +62,6 @@ export const LOADOUT = [RIFLE.item, undefined, FISTS.item, BOMB.item];
 export const HITBOX = { width: 0.6, stand: 1.8, sneak: 1.5, head: 0.45 };
 
 export const SLOPE_BLOCK = "mch:slope";
+/** 看不見、碰不到的方塊：按住左鍵時放在眼睛的位置，用來偵測何時放開。 */
+export const SENSOR_BLOCK = "mch:trigger";
 export const FLOOR_BLOCK = "mch:tile";

@@ -1,0 +1,32 @@
+{
+  "format_version": "1.26.70",
+  "minecraft:block": {
+    "description": {
+      "identifier": "mch:trigger",
+      "menu_category": {
+        "category": "none"
+      }
+    },
+    "components": {
+      "minecraft:light_dampening": 0,
+      "minecraft:collision_box": false,
+      "minecraft:selection_box": true,
+      "minecraft:destructible_by_explosion": false,
+      "minecraft:destructible_by_mining": {
+        "base_time_to_destroy": 100000.0
+      },
+      "minecraft:geometry": "geometry.mch.trigger",
+      "minecraft:destruction_particles": {
+        "texture": "mch_clear",
+        "particle_count": 0
+      },
+      "minecraft:material_instances": {
+        "*": {
+          "texture": "mch_clear",
+          "render_method": "alpha_test",
+          "ambient_occlusion": 0.0
+        }
+      }
+    }
+  }
+}

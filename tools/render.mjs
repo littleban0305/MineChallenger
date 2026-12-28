@@ -27,7 +27,8 @@ const shots = await page.evaluate(async data => {
   const tex = await new T.TextureLoader().loadAsync(data.tex); tex.magFilter = T.NearestFilter; tex.minFilter = T.NearestFilter; tex.colorSpace = T.SRGBColorSpace;
   function molang(e, vars, q) {
     if (typeof e === "number") return e;
-    const m = { lerp: (a, b, t) => a + (b - a) * t, abs: Math.abs, sin: d => Math.sin(d * rad), min: Math.min };
+    const m = { lerp: (a, b, t) => a + (b - a) * t, abs: Math.abs, sin: d => Math.sin(d * rad), min: Math.min, clamp: (x, a, b) => Math.min(b, Math.max(a, x)) };
+    e = e.replace(/c\.owning_entity->q\.property\('mch:(\w+)'\)/g, "v.$1");
     return +new Function("v", "math", "q", `return (${e})`)(vars, m, q);
   }
   function build(bones, anims, vars = {}, q = {}) {
@@ -37,11 +38,17 @@ const shots = await page.evaluate(async data => {
       const rel = P(piv).sub(P(parent?.piv ?? [0, 0, 0])), rot = [...(b.rotation ?? [0, 0, 0])], pos = [0, 0, 0]; let scale = 1;
       for (const a of anims) {
         const k = Object.keys(a.bones).find(n => n.toLowerCase() === b.name.toLowerCase()); if (!k) continue; const t = a.bones[k];
+        const at = x => { // keyframes
+          if (!x || Array.isArray(x) || typeof x !== "object") return x;
+          const ks = Object.keys(x).map(Number).sort((a, b) => a - b), time = vars.work_t ?? 0, key = k => x[Object.keys(x).find(n => +n === k)];
+          const hi = ks.find(k => k >= time) ?? ks.at(-1), lo = ks.filter(k => k <= time).at(-1) ?? ks[0], f = hi === lo ? 0 : (time - lo) / (hi - lo);
+          return key(lo).map((v0, i) => molang(v0, vars, q) * (1 - f) + molang(key(hi)[i], vars, q) * f);
+        };
         const val = x => (Array.isArray(x) ? x : [x, x, x]).map(e => molang(e, vars, q));
-        if (t.rotation) val(t.rotation).forEach((x, i) => rot[i] += x); if (t.position) val(t.position).forEach((x, i) => pos[i] += x);
-        if (t.scale !== undefined) scale *= val(t.scale)[0];
+        if (t.rotation) val(at(t.rotation)).forEach((x, i) => rot[i] += x); if (t.position) val(at(t.position)).forEach((x, i) => pos[i] += x);
+        if (t.scale !== undefined) scale *= val(at(t.scale))[0];
       }
-      g.position.copy(rel.add(P(pos))); g.rotation.copy(E(rot)); if (scale === 0) g.visible = false;
+      g.position.copy(rel.add(P(pos))); g.rotation.copy(E(rot)); if (scale < .02) g.visible = false; else g.scale.setScalar(scale);
       map[b.name.toLowerCase()] = { g, piv }; (parent?.g ?? scene).add(g);
       for (const c of b.cubes ?? []) {
         const geo = new T.BoxGeometry(...c.size), cp = c.pivot ?? piv, holder = new T.Group();
@@ -61,10 +68,12 @@ const shots = await page.evaluate(async data => {
     s.add(new T.AmbientLight(0xffffff, 1.9)); const l = new T.DirectionalLight(0xffffff, 1.8); l.position.set(3, 8, -4); s.add(l);
     r.setSize(w, h); r.render(s, cam); return r.domElement.toDataURL("image/png");
   }
-  const vars = o => ({ hand: 0, px: 0, py: 0, pz: 0, aim: 0, slide: 0, reload: 0, reload_t: .4, kick: 0, ...o });
+  const vars = o => ({ hand: 0, px: 0, py: 0, pz: 0, aim: 0, slide: 0, kick: 0, s: o.hand ? -1 : 1, work_t: 0, reloading: 0, inspecting: 0, ...o });
   const eye = (w, h) => { const c = new T.PerspectiveCamera(70, w / h, .05, 500); c.position.set(0, 24, 0); c.lookAt(0, 24, 10); return c; };
-  const fp = v => { const s = [data.rifle["animation.mch.rifle.first_person"]]; return shot([build(data.geo.bones, s, vars(v))], eye(960, 540), 960, 540, "#888a99"); };
-  const res = { fp_right: fp({}), fp_left: fp({ hand: 1 }), fp_slide: fp({ slide: 1 }), fp_reload: fp({ reload: 1 }) };
+  const fp = v => { const s = [data.rifle["animation.mch.rifle.first_person"], ...(v.reloading ? [data.rifle["animation.mch.rifle.reload"]] : []), ...(v.inspecting ? [data.rifle["animation.mch.rifle.inspect"]] : [])]; return shot([build(data.geo.bones, s, vars(v))], eye(960, 540), 960, 540, "#888a99"); };
+  const res = { fp_right: fp({}), fp_left: fp({ hand: 1 }), fp_slide: fp({ slide: 1 }) };
+  for (const t of [.15, .4, .6, .75, .88, 1.05, 1.2, 1.4]) res["reload_" + t] = fp({ reloading: 1, work_t: t });
+  for (const t of [.3, .7, 1.1, 1.6, 2.2, 2.8, 3.5, 4.5]) res["inspect_" + t] = fp({ inspecting: 1, work_t: t });
   const only = n => data.geo.bones.map(b => n.includes(b.name) || !b.cubes ? b : { ...b, cubes: [] });
   const still = [{ bones: { tp_gun: { scale: 0 } } }], gunOnly = () => build(only(["fp_gun", "fp_mag"]), still);
   const grip = data.geo.bones.find(b => b.name === "fp_gun").pivot, c0 = new T.Vector3(-grip[0], grip[1] + 3, grip[2] + 7);
@@ -78,7 +87,7 @@ const shots = await page.evaluate(async data => {
       return at > 950 ? { ...c, origin: lift(c.origin), ...(c.pivot && { pivot: lift(c.pivot) }) } : c; }) });
     const cam = new T.PerspectiveCamera(69, 16 / 9, .02, 200), z = grip[2] + (885 - eyeU) * S;
     cam.position.set(-grip[0], sightY, z); cam.lookAt(-grip[0], sightY, z + 10);
-    res["aim_" + kick] = shot([build(bones, [{ bones: { fp_arms_left: { scale: 0 } } }])], cam, 1280, 720, null);
+    res["aim_" + kick] = shot([build(bones, [{ bones: { fp_arms_left: { scale: 0 }, fp_sup_left: { scale: 0 }, fp_new_right: { scale: 0 } } }])], cam, 1280, 720, null);
   }
   for (const n of ["fists", "bomb"]) {
     const pose = [data.hand["animation.mch.hand.first_person"]];
@@ -94,10 +103,14 @@ const shots = await page.evaluate(async data => {
   const H = [["root", null, [0, 0, 0]], ["waist", "root", [0, 12, 0]], ["body", "waist", [0, 24, 0], [-4, 12, -2, 8, 12, 4]], ["head", "body", [0, 24, 0], [-4, 24, -4, 8, 8, 8]],
     ["rightArm", "body", [-5, 22, 0], [-8, 12, -2, 4, 12, 4]], ["leftArm", "body", [5, 22, 0], [4, 12, -2, 4, 12, 4]], ["rightLeg", "root", [-1.9, 12, 0], [-3.9, 0, -2, 4, 12, 4]], ["leftLeg", "root", [1.9, 12, 0], [-.1, 0, -2, 4, 12, 4]]]
     .map(([name, parent, pivot, c]) => ({ name, parent, pivot, cubes: c ? [{ origin: c.slice(0, 3), size: c.slice(3), color: name === "head" ? "#c8a07a" : "#55607a" }] : [] }));
-  for (const n of ["aim", "slide"]) {
-    const a = data.player["animation.mch.player." + n], q = { target_x_rotation: 0, target_y_rotation: 0 };
-    const c = new T.PerspectiveCamera(35, 1, .1, 400); c.position.set(70, 34, -60); c.lookAt(0, 16, -6);
-    res["tp_" + n] = shot([build(H, [a], {}, q), build(data.geo.bones, [a, data.rifle["animation.mch.rifle.third_person"]], {}, q)], c, 640, 640, "#888a99");
+  const tp = { hold: {}, aim: { mch_aim: 1 }, reload: { mch_reload: 1, mch_t: .2 }, slide: { mch_slide: 1 }, slideaim: { mch_slide: 1, mch_aim: 1 } };
+  for (const [n, o] of Object.entries(tp)) for (const [cam, x, z] of [["front", 60, 62], ["back", -46, -72]]) {
+    const v = { mch_aim: 0, mch_slide: 0, mch_reload: 0, mch_inspect: 0, mch_kick: 0, mch_t: 0, ...o }, q = { target_x_rotation: 0, target_y_rotation: 0, is_sneaking: v.mch_slide };
+    const a = [...(v.mch_slide ? [data.player["animation.mch.player.slide"]] : [])], hold = data.player["animation.mch.player.hold"];
+    // the hold animation overrides the arms of the slide
+    const arms = Object.keys(hold.bones), rest = a.map(k => ({ bones: Object.fromEntries(Object.entries(k.bones).filter(([b]) => !arms.includes(b))) }));
+    const c = new T.PerspectiveCamera(35, 1, .1, 400); c.position.set(x, 34, z); c.lookAt(0, 15, 0);
+    res[`tp_${n}_${cam}`] = shot([build(H, [...rest, hold], v, q), build(data.geo.bones, [...rest, hold, data.rifle["animation.mch.rifle.third_person"]], v, q)], c, 480, 480, "#888a99");
   }
   return res;
 }, data);
