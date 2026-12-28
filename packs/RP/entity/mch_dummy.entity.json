@@ -1,0 +1,20 @@
+{
+  "format_version": "1.26.70",
+  "minecraft:client_entity": {
+    "description": {
+      "identifier": "mch:dummy",
+      "materials": {
+        "default": "entity_alphatest"
+      },
+      "textures": {
+        "default": "textures/entity/mch/dummy"
+      },
+      "geometry": {
+        "default": "geometry.humanoid"
+      },
+      "render_controllers": [
+        "controller.render.default"
+      ]
+    }
+  }
+}

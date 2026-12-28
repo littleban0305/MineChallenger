@@ -1,0 +1,56 @@
+{
+  "format_version": "1.10.0",
+  "minecraft:attachable": {
+    "description": {
+      "identifier": "mch:assault_rifle",
+      "materials": {
+        "default": "entity_alphatest",
+        "enchanted": "entity_alphatest_glint"
+      },
+      "textures": {
+        "default": "textures/entity/mch/rifle",
+        "enchanted": "textures/misc/enchanted_item_glint"
+      },
+      "geometry": {
+        "default": "geometry.mch.rifle"
+      },
+      "animations": {
+        "first_person": "animation.mch.rifle.first_person",
+        "third_person": "animation.mch.rifle.third_person"
+      },
+      "scripts": {
+        "initialize": [
+          "v.aim = 0.0;",
+          "v.reload = 0.0;",
+          "v.kick = 0.0;",
+          "v.reload_t = 0.0;",
+          "v.hand = 0.0;",
+          "v.px = 0.0;",
+          "v.py = 0.0;",
+          "v.pz = 0.0;"
+        ],
+        "pre_animation": [
+          "v.hand = c.owning_entity->q.property('mch:left_hand');",
+          "v.px = c.owning_entity->q.property('mch:pos_x');",
+          "v.py = c.owning_entity->q.property('mch:pos_y');",
+          "v.pz = c.owning_entity->q.property('mch:pos_z');",
+          "v.aim = v.aim + (c.owning_entity->q.property('mch:aiming') - v.aim) * math.min(1.0, q.delta_time * 16.0);",
+          "v.reload = v.reload + (c.owning_entity->q.property('mch:reloading') - v.reload) * math.min(1.0, q.delta_time * 10.0);",
+          "v.reload_t = c.owning_entity->q.property('mch:reloading') ? v.reload_t + q.delta_time : 0.0;",
+          "v.kick = c.owning_entity->q.property('mch:firing') ? math.abs(math.sin(q.life_time * 1800.0)) : 0.0;"
+        ],
+        "animate": [
+          {
+            "first_person": "c.is_first_person"
+          },
+          {
+            "third_person": "!c.is_first_person"
+          }
+        ]
+      },
+      "render_controllers": [
+        "controller.render.item_default"
+      ]
+    }
+  }
+}

@@ -1,0 +1,50 @@
+{
+  "format_version": 2,
+  "header": {
+    "name": "pack.name",
+    "description": "pack.description",
+    "uuid": "f2a9d9b4-7e64-4c1b-8f6a-9b8a7c6d5e04",
+    "version": [
+      0,
+      1,
+      0
+    ],
+    "min_engine_version": [
+      1,
+      26,
+      70
+    ]
+  },
+  "metadata": {
+    "authors": [
+      "littleban0305"
+    ],
+    "generated_with": {
+      "minechallenger": [
+        "0.1.0"
+      ]
+    },
+    "product_type": "addon"
+  },
+  "modules": [
+    {
+      "type": "resources",
+      "uuid": "3d4c5b6a-1f2e-4d3c-9b0a-8f7e6d5c4b05",
+      "version": [
+        0,
+        1,
+        0
+      ]
+    }
+  ],
+  "dependencies": [
+    {
+      "uuid": "6b0f6a52-3c55-4a9d-9a43-1f1f3f8f7a01",
+      "version": [
+        0,
+        1,
+        0
+      ]
+    }
+  ]
+}

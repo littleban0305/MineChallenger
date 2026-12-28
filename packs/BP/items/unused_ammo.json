@@ -1,0 +1,18 @@
+{
+  "format_version": "1.26.70",
+  "minecraft:item": {
+    "description": {
+      "identifier": "mch:unused_ammo",
+      "menu_category": {
+        "category": "none"
+      }
+    },
+    "components": {
+      "minecraft:icon": "mch_assault_rifle",
+      "minecraft:projectile": {
+        "projectile_entity": "minecraft:snowball",
+        "minimum_critical_power": 1.0
+      }
+    }
+  }
+}

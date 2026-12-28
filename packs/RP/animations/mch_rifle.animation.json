@@ -1,0 +1,46 @@
+{
+  "format_version": "1.10.0",
+  "animations": {
+    "animation.mch.rifle.first_person": {
+      "loop": true,
+      "bones": {
+        "fp_gun": {
+          "position": [
+            "math.lerp(v.hand ? -11.2 : 0.0, -5.6, v.aim) + v.px * (1.0 - v.aim)",
+            "v.aim * 1.9777777777777779 + v.py * (1.0 - v.aim) - v.reload * 1.6",
+            "v.aim * -5 + v.pz * (1.0 - v.aim) - v.kick * 0.7"
+          ],
+          "rotation": [
+            "7 * (1.0 - v.aim) + v.kick * 1.2 - v.reload * 14.0",
+            "(v.hand ? 5 : -5) * (1.0 - v.aim)",
+            "v.reload * (v.hand ? -12.0 : 12.0)"
+          ]
+        },
+        "fp_mag": {
+          "position": [
+            0,
+            "-v.reload * 5.0 * math.abs(math.sin(v.reload_t * 115.0))",
+            0
+          ]
+        },
+        "fp_arms_right": {
+          "scale": "v.hand ? 0.0 : 1.0"
+        },
+        "fp_arms_left": {
+          "scale": "v.hand ? 1.0 : 0.0"
+        },
+        "tp_gun": {
+          "scale": 0
+        }
+      }
+    },
+    "animation.mch.rifle.third_person": {
+      "loop": true,
+      "bones": {
+        "fp_view": {
+          "scale": 0
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,562 @@
+#!/usr/bin/env python3
+"""Generates every model, texture, animation, HUD and data file of the add-on.
+
+Shapes are measured from images/01_R01_01.png and the HUD references of the spec.
+Hand-written files (scripts, player.json) are not touched.
+"""
+import json, math, pathlib, shutil
+from PIL import Image, ImageDraw
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+BP, RP = ROOT / "packs/BP", ROOT / "packs/RP"
+VERSION = [0, 1, 0]
+ENGINE = [1, 26, 70]
+
+
+def out(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+# ---------------------------------------------------------------- palette
+# Colours sampled from the side-view reference image.
+PALETTE = {"orange": "#C8681F", "orange_dark": "#B05117", "orange_side": "#B45921",
+           "black": "#0B0907", "band": "#191714", "screw": "#2D2928", "barrel": "#15120E"}
+SWATCH = {n: (i * 8, 0) for i, n in enumerate(PALETTE)}
+
+
+def gun_texture():
+    im = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    for n, (x, y) in SWATCH.items():
+        d.rectangle([x, y, x + 7, y + 7], fill=PALETTE[n])
+    # Black sleeve with soft highlights (image 00_global_03).
+    for y in range(16, 64):
+        for x in range(0, 32):
+            s = math.sin(x * .55 + math.sin(y * .22) * 2.2) * math.sin(y * .16 + x * .12)
+            k = max(0, s) ** 3
+            im.putpixel((x, y), (int(12 + 40 * k), int(14 + 46 * k), int(15 + 48 * k), 255))
+    p = RP / "textures/entity/mch/rifle.png"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    im.save(p)
+
+
+# ---------------------------------------------------------------- rifle
+# (u0,u1, v0,v1, half-width, colour, extra) in reference-image pixels:
+# u = distance along the gun from the muzzle side, v = downwards.
+W = 42
+RIFLE = [
+    # receiver and handguard
+    (351, 617, 47, 151, W, "orange"), (617, 949, 47, 140, W, "orange"),
+    (617, 785, 138, 232, W - 5, "orange_dark"), (785, 948, 138, 205, W - 5, "orange_dark"),
+    (351, 949, 40, 48, 22, "black"), (360, 585, 150, 166, 24, "black"),
+    # rear band, stock adapter, connector, stock and butt pad
+    (949, 986, 40, 205, W + 5, "black"),
+    (1098, 1142, 118, 162, 20, "black"),
+    (1128, 1236, 88, 205, W - 8, "orange"), (1160, 1236, 200, 294, W - 8, "orange"),
+    (1236, 1268, 80, 298, W - 6, "black"),
+    # gas block, barrel, muzzle device
+    (255, 352, 70, 108, 20, "black"), (242, 352, 104, 148, 20, "barrel"),
+    (60, 250, 108, 136, 14, "barrel"), (-20, 74, 98, 146, 24, "black"),
+    # charging handle rib
+    (640, 875, 58, 73, W + 2, "black"), (622, 652, 50, 80, W + 9, "black"),
+    # side vents, long slot, hex plate, screws
+    (390, 556, 96, 134, W + 2, "black"), (372, 573, 104, 126, W + 2, "black"),
+    (385, 468, 61, 77, W + 2, "black"), (492, 575, 61, 77, W + 2, "black"),
+    (597, 832, 94, 122, W + 2, "black"),
+    (746, 791, 155, 201, W - 2, "black"), (737, 800, 165, 190, W - 2, "black"),
+    (628, 650, 137, 159, W - 2, "screw"), (887, 909, 156, 178, W - 2, "screw"),
+]
+GRIP_U, GRIP_V = 885, 260          # model origin: where the right hand holds
+
+
+def box(u0, u1, v0, v1, w, color, s):
+    """Image-space box -> geometry cube with muzzle towards +Z, up +Y."""
+    x, y = SWATCH[color]
+    face = lambda c: {"uv": [SWATCH[c][0] + 2, SWATCH[c][1] + 2], "uv_size": [4, 4]}
+    side = "orange_side" if color == "orange" else color
+    return {"origin": [-w * s, (GRIP_V - v1) * s, (GRIP_U - u1) * s],
+            "size": [2 * w * s, (v1 - v0) * s, (u1 - u0) * s],
+            "uv": {f: face(color if f in ("up", "east", "west") else side)
+                   for f in ("north", "south", "east", "west", "up", "down")}}
+
+
+def rotated(cube, pivot, rot):
+    return {**cube, "pivot": pivot, "rotation": rot}
+
+
+def ring(u, v, r, thick, depth, s):
+    """Octagonal ring sight, facing along the barrel."""
+    cubes, cy, cz = [], (GRIP_V - v) * s, (GRIP_U - u) * s
+    half = r * math.tan(math.pi / 8) * 1.04
+    for i in range(8):
+        c = box(u - depth, u + depth, v - r, v - r + thick, half, "black", s)
+        cubes.append(rotated(c, [0, cy, cz], [0, 0, i * 45]))
+    return cubes
+
+
+def r3(o):
+    if isinstance(o, float): return round(o, 4)
+    if isinstance(o, list): return [r3(x) for x in o]
+    if isinstance(o, dict): return {k: r3(v) for k, v in o.items()}
+    return o
+
+
+SIGHT_V = 0     # both ring centres share this height, so they line up when aiming
+
+
+def rifle_cubes(s):
+    c = [box(*p, s) for p in RIFLE]
+    # grip, raked backwards
+    g = box(836, 940, 200, 360, W - 14, "orange_dark", s)
+    c.append(rotated(g, [0, (GRIP_V - 205) * s, (GRIP_U - 885) * s], [-9, 0, 0]))
+    # stock adapter, sloping down towards the back
+    a = box(975, 1108, 54, 176, W - 3, "orange", s)
+    c.append(rotated(a, [0, (GRIP_V - 54) * s, (GRIP_U - 975) * s], [9, 0, 0]))
+    # sights
+    c += [box(306, 346, 22, 72, 9, "black", s), box(900, 942, 22, 48, 26, "black", s)]
+    c += ring(323, SIGHT_V, 22, 8, 6, s) + ring(918, SIGHT_V, 30, 10, 8, s)
+    return c
+
+
+def magazine_cubes(s):
+    c = []
+    for i, (u0, u1, v0, v1) in enumerate([(652, 776, 225, 290), (634, 760, 283, 340), (606, 746, 332, 384)]):
+        m = box(u0, u1, v0, v1, W - 18 if i < 2 else W - 14, "black", s)
+        c.append(rotated(m, [0, (GRIP_V - v0) * s, (GRIP_U - (u0 + u1) / 2) * s], [8 + 5 * i, 0, 0]))
+    return c
+
+
+FP, TP = 1 / 36, 1 / 52
+EYE = 24
+GUN_POS = [5.6, -9.2, 16.0]         # right, up, forward from the eye (model pixels)
+GUN_ROT = [7, -5]                  # muzzle up, muzzle towards the centre
+
+
+def move(cubes, d):
+    for c in cubes:
+        c["origin"] = [a + b for a, b in zip(c["origin"], d)]
+        if "pivot" in c: c["pivot"] = [a + b for a, b in zip(c["pivot"], d)]
+    return cubes
+
+
+def arm(shoulder, hand, thick):
+    """Sleeve from below the view to the gun."""
+    d = [h - s for h, s in zip(hand, shoulder)]
+    L = math.sqrt(sum(x * x for x in d))
+    pitch = math.degrees(math.asin(d[1] / L))
+    yaw = math.degrees(math.atan2(d[0], d[2]))
+    cubes = []
+    for a, b, t in ((0, 1, thick),):
+        uv = {"uv": [0, 16], "uv_size": [32, 48]}
+        cubes.append({"origin": [shoulder[0] - t / 2, shoulder[1] - t / 2, shoulder[2] + a * L],
+                      "size": [t, t, (b - a) * L], "pivot": shoulder, "rotation": [pitch, yaw, 0],
+                      "uv": {f: uv for f in ("north", "south", "east", "west", "up", "down")}})
+    return cubes
+
+
+def rifle_geometry():
+    grip = [GUN_POS[0], EYE + GUN_POS[1], GUN_POS[2]]
+    gun = move(rifle_cubes(FP), grip)
+    mag = move(magazine_cubes(FP), grip)
+    # Skeleton names match the player's, so the pose of the holder is inherited.
+    bones = [
+        {"name": "root", "pivot": [0, 0, 0]},
+        {"name": "waist", "parent": "root", "pivot": [0, 12, 0]},
+        {"name": "body", "parent": "waist", "pivot": [0, 24, 0]},
+        {"name": "rightArm", "parent": "body", "pivot": [-5, 22, 0]},
+        {"name": "rightItem", "parent": "rightArm", "pivot": [-6, 15, 1]},
+        {"name": "fp_view", "parent": "body", "pivot": [0, 24, 0]},
+        {"name": "fp_gun", "parent": "fp_view", "pivot": grip, "cubes": gun},
+        {"name": "fp_mag", "parent": "fp_gun", "pivot": grip, "cubes": mag},
+        # Supporting arm to the handguard, trigger arm to the grip; mirrored for left-handed view.
+        {"name": "fp_arms_right", "parent": "fp_gun", "pivot": grip,
+         "cubes": arm([-8.5, 4, 3], [grip[0] - 1.7, grip[1] + 2.2, grip[2] + 10.5], 4.4)
+                + arm([.6, 2, 3], [grip[0] - .4, grip[1] - 1.2, grip[2] + .4], 2.8)},
+        {"name": "fp_arms_left", "parent": "fp_gun", "pivot": grip,
+         "cubes": arm([2 * grip[0] + 8.5, 4, 3], [grip[0] + 1.7, grip[1] + 2.2, grip[2] + 10.5], 4.4)
+                + arm([2 * grip[0] - .6, 2, 3], [grip[0] + .4, grip[1] - 1.2, grip[2] + .4], 2.8)},
+        {"name": "tp_gun", "parent": "rightItem", "pivot": [-6, 13, 0], "rotation": [-90, -180, 0],
+         "cubes": move(rifle_cubes(TP) + magazine_cubes(TP), [-6, 13, 0])},
+    ]
+    out(RP / "models/entity/mch/rifle.geo.json", r3({
+        "format_version": "1.16.0",
+        "minecraft:geometry": [{
+            "description": {"identifier": "geometry.mch.rifle", "texture_width": 64, "texture_height": 64,
+                            "visible_bounds_width": 6, "visible_bounds_height": 6, "visible_bounds_offset": [0, 1, 0]},
+            "bones": bones}]}))
+
+
+def rifle_client():
+    P = lambda n: f"c.owning_entity->q.property('mch:{n}')"
+    # Aiming puts the ring sights exactly on the screen centre: x 0, sight height = eye height.
+    sight = (GRIP_V - SIGHT_V) * FP
+    ads = [-GUN_POS[0], -GUN_POS[1] - sight, -5]
+    out(RP / "animations/mch_rifle.animation.json", r3({
+        "format_version": "1.10.0",
+        "animations": {
+            "animation.mch.rifle.first_person": {"loop": True, "bones": {
+                "fp_gun": {
+                    "position": [
+                        f"math.lerp(v.hand ? {-2 * GUN_POS[0]} : 0.0, {ads[0]}, v.aim) + v.px * (1.0 - v.aim)",
+                        f"v.aim * {ads[1]} + v.py * (1.0 - v.aim) - v.reload * 1.6",
+                        f"v.aim * {ads[2]} + v.pz * (1.0 - v.aim) - v.kick * 0.7"],
+                    "rotation": [f"{GUN_ROT[0]} * (1.0 - v.aim) + v.kick * 1.2 - v.reload * 14.0",
+                                 f"(v.hand ? {-GUN_ROT[1]} : {GUN_ROT[1]}) * (1.0 - v.aim)",
+                                 "v.reload * (v.hand ? -12.0 : 12.0)"]},
+                "fp_mag": {"position": [0, "-v.reload * 5.0 * math.abs(math.sin(v.reload_t * 115.0))", 0]},
+                "fp_arms_right": {"scale": "v.hand ? 0.0 : 1.0"},
+                "fp_arms_left": {"scale": "v.hand ? 1.0 : 0.0"},
+                "tp_gun": {"scale": 0}}},
+            "animation.mch.rifle.third_person": {"loop": True, "bones": {"fp_view": {"scale": 0}}}}}))
+    smooth = lambda var, target, rate: f"{var} = {var} + ({target} - {var}) * math.min(1.0, q.delta_time * {rate});"
+    out(RP / "attachables/mch_rifle.entity.json", {
+        "format_version": "1.10.0",
+        "minecraft:attachable": {"description": {
+            "identifier": "mch:assault_rifle",
+            "materials": {"default": "entity_alphatest", "enchanted": "entity_alphatest_glint"},
+            "textures": {"default": "textures/entity/mch/rifle", "enchanted": "textures/misc/enchanted_item_glint"},
+            "geometry": {"default": "geometry.mch.rifle"},
+            "animations": {"first_person": "animation.mch.rifle.first_person",
+                           "third_person": "animation.mch.rifle.third_person"},
+            "scripts": {
+                "initialize": ["v.aim = 0.0;", "v.reload = 0.0;", "v.kick = 0.0;", "v.reload_t = 0.0;",
+                               "v.hand = 0.0;", "v.px = 0.0;", "v.py = 0.0;", "v.pz = 0.0;"],
+                "pre_animation": [
+                    f"v.hand = {P('left_hand')};", f"v.px = {P('pos_x')};", f"v.py = {P('pos_y')};", f"v.pz = {P('pos_z')};",
+                    smooth("v.aim", P("aiming"), 16.0), smooth("v.reload", P("reloading"), 10.0),
+                    f"v.reload_t = {P('reloading')} ? v.reload_t + q.delta_time : 0.0;",
+                    f"v.kick = {P('firing')} ? math.abs(math.sin(q.life_time * 1800.0)) : 0.0;"],
+                "animate": [{"first_person": "c.is_first_person"}, {"third_person": "!c.is_first_person"}]},
+            "render_controllers": ["controller.render.item_default"]}}})
+    # Poses other players see. Played by the script on the player's own skeleton.
+    out(RP / "animations/mch_player.animation.json", {
+        "format_version": "1.10.0",
+        "animations": {
+            "animation.mch.player.aim": {"loop": True, "override_previous_animation": True, "bones": {
+                "rightarm": {"rotation": ["q.target_x_rotation - 90.0", "q.target_y_rotation - 5.0", 0]},
+                "leftarm": {"rotation": ["q.target_x_rotation - 85.0", "q.target_y_rotation + 32.0", 0]}}},
+            "animation.mch.player.slide": {"loop": True, "override_previous_animation": True, "bones": {
+                "root": {"position": [0, 1, 6], "rotation": [-66, 0, 0]},
+                "rightarm": {"rotation": [-24, -5, 0]}, "leftarm": {"rotation": [-20, 32, 0]},
+                "rightleg": {"rotation": [-18, 5, 0]}, "leftleg": {"rotation": [-24, -5, 0]}}}}})
+
+
+# ---------------------------------------------------------------- blocks / dummy
+def blocks():
+    # Grey room with darker lines and crosses, like the background of images 1 and 3.
+    im = Image.new("RGB", (64, 64), "#888A99")
+    d = ImageDraw.Draw(im)
+    d.rectangle([0, 0, 63, 1], fill="#7D808F"); d.rectangle([0, 0, 1, 63], fill="#7D808F")
+    for a, b in ((0, 9), (54, 63)):
+        d.rectangle([a, 0, b, 3], fill="#6E707E"); d.rectangle([0, a, 3, b], fill="#6E707E")
+    p = RP / "textures/blocks/mch/tile.png"; p.parent.mkdir(parents=True, exist_ok=True); im.save(p)
+    out(RP / "textures/terrain_texture.json", {"resource_pack_name": "mch", "texture_name": "atlas.terrain",
+        "texture_data": {"mch_tile": {"textures": "textures/blocks/mch/tile"}}})
+    base = {"minecraft:light_emission": 15, "minecraft:destructible_by_explosion": False,
+            "minecraft:destructible_by_mining": {"base_time_to_destroy": 1.5},
+            "minecraft:material_instances": {"*": {"texture": "mch_tile", "render_method": "opaque"}}}
+    out(BP / "blocks/tile.json", {"format_version": "1.26.70", "minecraft:block": {
+        "description": {"identifier": "mch:tile", "menu_category": {"category": "construction"}},
+        "components": {**base, "minecraft:geometry": "minecraft:geometry.full_block"}}})
+    # 16 one-pixel steps: visually and physically a smooth ramp, rising towards +Z.
+    steps = [{"min": [0, 0, i], "max": [16, i + 1, 16]} for i in range(16)]
+    out(BP / "blocks/slope.json", {"format_version": "1.26.70", "minecraft:block": {
+        "description": {"identifier": "mch:slope", "menu_category": {"category": "construction"},
+            "traits": {"minecraft:placement_direction": {"enabled_states": ["minecraft:cardinal_direction"], "y_rotation_offset": 0}}},
+        "components": {**base, "minecraft:light_dampening": 0,
+            "minecraft:geometry": "geometry.mch.slope", "minecraft:collision_box": steps},
+        "permutations": [{"condition": f"q.block_state('minecraft:cardinal_direction') == '{n}'",
+                          "components": {"minecraft:transformation": {"rotation": [0, r, 0]}}}
+                         for n, r in (("south", 0), ("east", 90), ("north", 180), ("west", -90))]}})
+    uv = lambda w, h: {"uv": [0, 0], "uv_size": [w, h]}
+    out(RP / "models/blocks/mch_slope.geo.json", {"format_version": "1.16.0", "minecraft:geometry": [{
+        "description": {"identifier": "geometry.mch.slope", "texture_width": 16, "texture_height": 16,
+                        "visible_bounds_width": 2, "visible_bounds_height": 2, "visible_bounds_offset": [0, .5, 0]},
+        "bones": [{"name": "slope", "pivot": [0, 0, 0], "cubes": [
+            {"origin": [-8, 0, i - 8], "size": [16, i + 1, 1],
+             "uv": {"north": uv(16, i + 1), "south": uv(16, i + 1), "east": uv(1, i + 1), "west": uv(1, i + 1),
+                    "up": uv(16, 1), "down": uv(16, 1)}} for i in range(16)]}]}]})
+
+
+def dummy():
+    im = Image.new("RGBA", (64, 64), "#7D808F"); d = ImageDraw.Draw(im)
+    d.rectangle([0, 0, 31, 15], fill="#C8681F")
+    im.save(RP / "textures/entity/mch/dummy.png")
+    out(BP / "entities/dummy.json", {"format_version": "1.26.70", "minecraft:entity": {
+        "description": {"identifier": "mch:dummy", "is_summonable": True, "is_spawnable": False},
+        "components": {"minecraft:type_family": {"family": ["mch_dummy", "inanimate"]},
+            "minecraft:health": {"value": 20, "max": 20}, "minecraft:collision_box": {"width": .6, "height": 1.8},
+            "minecraft:physics": {}, "minecraft:pushable": {"is_pushable": False, "is_pushable_by_piston": False},
+            "minecraft:knockback_resistance": {"value": 1.0}, "minecraft:persistent": {},
+            "minecraft:nameable": {"always_show": True, "allow_name_tag_renaming": False}}}})
+    out(RP / "entity/mch_dummy.entity.json", {"format_version": "1.26.70", "minecraft:client_entity": {"description": {
+        "identifier": "mch:dummy", "materials": {"default": "entity_alphatest"},
+        "textures": {"default": "textures/entity/mch/dummy"}, "geometry": {"default": "geometry.humanoid"},
+        "render_controllers": ["controller.render.default"]}}})
+
+
+# ---------------------------------------------------------------- items
+def items():
+    out(BP / "items/assault_rifle.json", {"format_version": "1.26.70", "minecraft:item": {
+        "description": {"identifier": "mch:assault_rifle", "menu_category": {"category": "equipment"}},
+        "components": {
+            "minecraft:icon": "mch_assault_rifle", "minecraft:display_name": {"value": "item.mch:assault_rifle"},
+            "minecraft:max_stack_size": 1, "minecraft:hand_equipped": True, "minecraft:can_destroy_in_creative": False,
+            "minecraft:should_despawn": False,
+            # A shooter whose ammunition never exists: it only gives us press/release of the use button.
+            "minecraft:shooter": {"ammunition": [{"item": "mch:unused_ammo", "use_in_creative": False,
+                                                  "search_inventory": False, "use_offhand": False}],
+                                  "max_draw_duration": 0, "charge_on_draw": False, "scale_power_by_draw_duration": False},
+            "minecraft:use_modifiers": {"use_duration": 72000, "movement_modifier": 1.0,
+                                        "emit_vibrations": False, "start_using": "always"}}}})
+    out(BP / "items/unused_ammo.json", {"format_version": "1.26.70", "minecraft:item": {
+        "description": {"identifier": "mch:unused_ammo", "menu_category": {"category": "none"}},
+        "components": {"minecraft:icon": "mch_assault_rifle",
+                       "minecraft:projectile": {"projectile_entity": "minecraft:snowball", "minimum_critical_power": 1.0}}}})
+    out(RP / "textures/item_texture.json", {"resource_pack_name": "mch", "texture_name": "atlas.items",
+        "texture_data": {"mch_assault_rifle": {"textures": "textures/items/mch/assault_rifle"}}})
+
+
+# ---------------------------------------------------------------- HUD art
+UI = RP / "textures/ui/mch"
+GREEN, RED, FRAME = (0x64, 0xFF, 0x32), (0xB0, 0x10, 0x10), (0x13, 0x13, 0x16)
+MAX_HP = 150
+
+
+def hp_color(t):
+    """Smooth green -> red, through yellow so that the middle does not turn muddy."""
+    mid = (0xF0, 0xC8, 0x20)
+    a, b, k = (RED, mid, t * 2) if t < .5 else (mid, GREEN, t * 2 - 1)
+    return tuple(round(x + (y - x) * k) for x, y in zip(a, b))
+
+
+def pill(size, frame, fill, t, ss=4):
+    w, h = size[0] * ss, size[1] * ss; f = frame * ss
+    im = Image.new("RGBA", (w, h), (0, 0, 0, 0)); d = ImageDraw.Draw(im)
+    d.rounded_rectangle([0, 0, w - 1, h - 1], h // 2, fill=(*FRAME, 255))
+    inner = Image.new("L", (w, h), 0)
+    ImageDraw.Draw(inner).rounded_rectangle([f, f, w - 1 - f, h - 1 - f], (h - 2 * f) // 2, fill=255)
+    cut = Image.new("L", (w, h), 0)
+    if t > 0: ImageDraw.Draw(cut).rectangle([0, 0, f + (w - 2 * f) * t, h], fill=255)
+    mask = Image.composite(inner, Image.new("L", (w, h), 0), cut)
+    im.paste(Image.new("RGBA", (w, h), (*fill, 255)), (0, 0), mask)
+    return im.resize(size, Image.LANCZOS)
+
+
+def heart(size, color):
+    s = size * 4; im = Image.new("RGBA", (s, s), (0, 0, 0, 0)); d = ImageDraw.Draw(im)
+    d.ellipse([0, s * .08, s * .54, s * .6], fill=color); d.ellipse([s * .46, s * .08, s, s * .6], fill=color)
+    d.polygon([(s * .05, s * .46), (s * .95, s * .46), (s * .5, s * .97)], fill=color)
+    return im.resize((size, size), Image.LANCZOS)
+
+
+def gradient(size, top, bottom, radius, ss=4):
+    w, h = size[0] * ss, size[1] * ss
+    g = Image.new("RGBA", (1, h))
+    for y in range(h):
+        g.putpixel((0, y), tuple(round(a + (b - a) * y / (h - 1)) for a, b in zip(top, bottom)))
+    m = Image.new("L", (w, h), 0); ImageDraw.Draw(m).rounded_rectangle([0, 0, w - 1, h - 1], radius * ss, fill=255)
+    im = Image.new("RGBA", (w, h), (0, 0, 0, 0)); im.paste(g.resize((w, h)), (0, 0), m)
+    return im.resize(size, Image.LANCZOS)
+
+
+def rounded_trapezoid(d, x0, x1, y0, y1, inset, r, fill):
+    """inset > 0: narrower at the bottom; < 0: narrower at the top."""
+    t, b = max(0, -inset), max(0, inset)
+    pts = [(x0 + t + r, y0 + r), (x1 - t - r, y0 + r), (x1 - b - r, y1 - r), (x0 + b + r, y1 - r)]
+    d.polygon(pts, fill=fill); d.line(pts + pts[:2], fill=fill, width=2 * r, joint="curve")
+    for x, y in pts: d.ellipse([x - r, y - r, x + r, y + r], fill=fill)
+
+
+# Slot boxes measured on images/00_global_01.png (373 x 187); index 0 is the selected look.
+HOTBAR = (373, 187)
+SLOTS = [(48, 146), (147, 219), (219, 292), (292, 365)]
+ICON = ROOT / "tools/icon_rifle.png"      # rendered from the model by tools/render.mjs
+
+
+def icon_image():
+    ic = Image.open(ICON).convert("RGBA").rotate(-30, Image.BICUBIC, expand=True)   # muzzle to the upper left
+    return ic.crop(ic.getbbox())
+
+
+def hotbar(selected):
+    ss = 4; W_, H_ = HOTBAR[0] * ss, HOTBAR[1] * ss
+    im = Image.new("RGBA", (W_, H_), (0, 0, 0, 0))
+    for i in range(4):
+        layer = Image.new("RGBA", (W_, H_), (0, 0, 0, 0)); d = ImageDraw.Draw(layer)
+        x0, x1 = (v * ss for v in SLOTS[i])
+        if i == selected:
+            mask = Image.new("L", (W_, H_), 0)
+            rounded_trapezoid(ImageDraw.Draw(mask), x0, x1, 104 * ss, 182 * ss, 12 * ss, 6 * ss, 255)
+            g = Image.new("L", (1, H_), 0)
+            for y in range(H_): g.putpixel((0, y), int(255 * min(1, max(0, (y / ss - 104) / 72))))
+            layer.putalpha(Image.composite(g.resize((W_, H_)), Image.new("L", (W_, H_), 0), mask))
+        else:
+            rounded_trapezoid(d, x0, x1, 105 * ss, 171 * ss, (6 if i % 2 == 0 else -6) * ss, 5 * ss, (0x60, 0x62, 0x6E, 170))
+        im.alpha_composite(layer)
+    if ICON.exists():
+        ic = icon_image()
+        w = (136 if selected == 0 else 100) * ss; ic = ic.resize((w, round(ic.height * w / ic.width)), Image.LANCZOS)
+        bottom = (182 if selected == 0 else 171) * ss; right = 143 * ss
+        im.alpha_composite(ic, (max(0, right - ic.width), bottom - ic.height))
+    d = ImageDraw.Draw(im)                # three bullets beside the ammo count
+    for k in range(3):
+        x = (125 + k * 5) * ss
+        d.ellipse([x, 162 * ss, x + 3.4 * ss, 168 * ss], fill="white"); d.rectangle([x, 165 * ss, x + 3.4 * ss, 174 * ss], fill="white")
+    return im.resize(HOTBAR, Image.LANCZOS)
+
+
+AVATARS = [("#5B3A21", "#D9A066", "#3F7FD1"), ("#E0B040", "#F0C8A0", "#3FA34D"),
+           ("#20242C", "#B97A4E", "#B0381E"), ("#8A3B1E", "#F2D3B3", "#7A4FB0")]
+
+
+def avatar(hair, skin, eye):
+    im = Image.new("RGBA", (8, 8), skin); d = ImageDraw.Draw(im)
+    d.rectangle([0, 0, 7, 1], fill=hair); d.point([(0, 2), (7, 2), (0, 3), (7, 3)], fill=hair)
+    d.point([(1, 4), (6, 4)], fill="white"); d.point([(2, 4), (5, 4)], fill=eye)
+    d.line([(3, 6), (4, 6)], fill=hair)
+    return im.resize((64, 64), Image.NEAREST)
+
+
+def hud_art():
+    shutil.rmtree(UI, ignore_errors=True); UI.mkdir(parents=True)   # generated files only
+    for hp in range(MAX_HP + 1):
+        t = hp / MAX_HP; c = hp_color(t)
+        bar = pill((360, 46), 7, c, t)
+        bar.alpha_composite(heart(16, (*(round(x * .74) for x in c), 255) if t > .97 else (255, 255, 255, 110)), (324, 15))
+        bar.save(UI / f"hp_{hp:_>3}.png", optimize=True)
+        pill((60, 10), 1, c, t).save(UI / f"mini_{hp:_>3}.png", optimize=True)
+    gradient((145, 88), (0xFF, 0xD8, 0x00, 255), (0x5C, 0x55, 0x35, 255), 12).save(UI / "card.png", optimize=True)
+    timer = gradient((158, 78), (0x7B, 0x75, 0x7A, 255), (0x37, 0x37, 0x39, 255), 12)
+    ss = 4; g = Image.new("RGBA", (18 * ss, 32 * ss), (0, 0, 0, 0)); d = ImageDraw.Draw(g)
+    s = lambda *p: [(x * ss, y * ss) for x, y in p]
+    d.rectangle([0, 0, 18 * ss, 4 * ss], fill="white"); d.rectangle([0, 28 * ss, 18 * ss, 32 * ss], fill="white")
+    d.line(s((3, 4), (3, 10), (8, 16), (3, 22), (3, 28)), fill="white", width=int(2.5 * ss), joint="curve")
+    d.line(s((15, 4), (15, 10), (10, 16), (15, 22), (15, 28)), fill="white", width=int(2.5 * ss), joint="curve")
+    d.polygon(s((5, 9), (13, 9), (9, 15)), fill="white"); d.polygon(s((4, 28), (14, 28), (9, 21)), fill="white")
+    timer.alpha_composite(g.resize((18, 32), Image.LANCZOS), (22, 23)); timer.save(UI / "timer.png", optimize=True)
+    for i in range(4): hotbar(i).save(UI / f"hotbar_{i}.png", optimize=True)
+    for i, a in enumerate(AVATARS): avatar(*a).save(UI / f"avatar_{i}.png", optimize=True)
+    if ICON.exists():
+        ic = icon_image(); n = max(ic.size)
+        sq = Image.new("RGBA", (n, n), (0, 0, 0, 0)); sq.alpha_composite(ic, ((n - ic.width) // 2, (n - ic.height) // 2))
+        p = RP / "textures/items/mch/assault_rifle.png"; p.parent.mkdir(parents=True, exist_ok=True)
+        sq.resize((64, 64), Image.LANCZOS).save(p)
+        for pack in (BP, RP):
+            bg = gradient((256, 256), (0x88, 0x8A, 0x99, 255), (0x37, 0x37, 0x39, 255), 0)
+            bg.alpha_composite(sq.resize((232, 232), Image.LANCZOS), (12, 12)); bg.save(pack / "pack_icon.png", optimize=True)
+
+
+# ---------------------------------------------------------------- HUD layout (JSON UI)
+# The script sends one fixed-width ASCII title; must match FIELDS in scripts/hud.js.
+PREFIX = "MCHUD:"
+FIELDS = [("on", 1), ("hpA", 3), ("hpB", 3), ("scA", 1), ("scB", 1), ("time", 4),
+          ("sel", 1), ("mag", 3), ("res", 3), ("gun", 1), ("avA", 1), ("avB", 1)]
+
+
+def field(name):
+    at = len(PREFIX)
+    for n, w in FIELDS:
+        if n == name: return f"(('%.{at + w}s' * #mch) - ('%.{at}s' * #mch))"
+        at += w
+    raise KeyError(name)
+
+
+def hud_layout():
+    data = {"mch_data": {"type": "panel", "size": [0, 0], "property_bag": {"#mch": ""}, "bindings": [
+        {"binding_name": "#hud_title_text_string"},
+        {"binding_name": "#hud_title_text_string", "binding_name_override": "#mch", "binding_condition": "visibility_changed"},
+        {"binding_type": "view", "target_property_name": "#visible",
+         "source_property_name": f"(not (#hud_title_text_string = #mch) and not ((#hud_title_text_string - '{PREFIX}') = #hud_title_text_string))"}]}}
+    view = lambda src, dst: {"binding_type": "view", "source_control_name": "mch_data",
+                             "source_property_name": src, "target_property_name": dst}
+    at = lambda a, off, size, layer: {"anchor_from": a, "anchor_to": a, "offset": off, "size": size, "layer": layer}
+
+    def image(tex, where, dyn=None):
+        c = {"type": "image", **where, "texture": tex}
+        if dyn: c.update(texture="#texture", controls=[data], bindings=[view(f"('{tex}' + {field(dyn)})", "#texture")])
+        return c
+
+    def label(dyn, where, align="center", scale=1.0, color=(1, 1, 1), shadow=False, visible=None):
+        where = dict(where)
+        c = {"type": "label", **where, "text": "#text", "text_alignment": align, "color": list(color), "shadow": shadow,
+             "font_scale_factor": scale, "font_type": "smooth", "controls": [data],
+             "bindings": [view(f"({field(dyn)} - '_')", "#text")]}
+        if visible: c["bindings"].append(view(visible, "#visible"))
+        return c
+
+    T = "textures/ui/mch/"
+    has_gun = f"({field('gun')} = '1')"
+
+    def card(side):
+        return {"type": "panel", "size": [66, 40], "controls": [
+            {"bg": image(T + "card", at("center", [0, 0], ["100%", "100%"], 1))},
+            {"bar": image(T + "mini_", at("top_left", [5, 5], [32, 6], 2), "hp" + side)},
+            {"avatar": image(T + "avatar_", at("bottom_left", [5, -5], [16, 16], 2), "av" + side)},
+            {"hp": label("hp" + side, at("bottom_left", [22, -8], [20, 9], 2), "left", .9)},
+            {"score": label("sc" + side, at("right_middle", [-3, 0], [22, 20], 2), "center", 2.2)}]}
+
+    out(RP / "ui/mch_hud.json", {
+        "namespace": "mch_hud",
+        "main": {"type": "panel", "size": ["100%", "100%"], "layer": 20, "controls": [
+            {"content": {"type": "panel", "size": ["100%", "100%"], "controls": [
+                data,
+                {"health": {"type": "panel", **at("bottom_left", [8, -8], [150, 19], 1), "controls": [
+                    {"bar": image(T + "hp_", at("center", [0, 0], ["100%", "100%"], 1), "hpA")},
+                    {"num": label("hpA", at("right_middle", [-17, 1], [40, 10], 2), "right", 1.1, shadow=True)}]}},
+                {"hotbar": {"type": "panel", **at("bottom_right", [-4, -4], [156, 78], 1), "controls": [
+                    {"bg": image(T + "hotbar_", at("center", [0, 0], ["100%", "100%"], 1), "sel")},
+                    {"name": {"type": "label", **at("top_right", [-4, 16], ["default", "default"], 3), "text": "hud.mch.assault_rifle",
+                              "localize": True, "shadow": True, "font_scale_factor": 1.5, "color": [1, 1, 1], "controls": [data],
+                              "bindings": [view(has_gun, "#visible")]}},
+                    {"mag": label("mag", at("bottom_right", [-121, -4], [24, 14], 3), "right", 1.4, shadow=True)},
+                    {"res": label("res", at("bottom_right", [-104, -5], [16, 9], 3), "right", .85, shadow=True)}]}},
+                {"score": {"type": "stack_panel", "orientation": "horizontal", **at("top_middle", [0, 5], ["100%c", 40], 1), "controls": [
+                    {"me": card("A")}, {"gap1": {"type": "panel", "size": [8, 1]}},
+                    {"timer": {"type": "panel", "size": [72, 40], "controls": [
+                        {"bg": image(T + "timer", at("center", [0, 0], ["100%", 36], 1))},
+                        {"time": label("time", at("center", [11, 1], [48, 14], 2), "center", 1.6)}]}},
+                    {"gap2": {"type": "panel", "size": [8, 1]}}, {"enemy": card("B")}]}}],
+                "bindings": [view(f"({field('on')} = '1')", "#visible")]}}]}})
+    out(RP / "ui/_ui_defs.json", {"ui_defs": ["ui/mch_hud.json"]})
+    out(RP / "ui/hud_screen.json", {
+        "namespace": "hud",
+        # Our data travels in a title; keep it from being drawn as a normal title.
+        "hud_title_text": {"bindings": [
+            {"binding_name": "#hud_title_text_string"},
+            {"binding_type": "view", "target_property_name": "#visible",
+             "source_property_name": f"((#hud_title_text_string - '{PREFIX}') = #hud_title_text_string)"}]},
+        "root_panel": {"modifications": [{"array_name": "controls", "operation": "insert_front",
+                                          "value": [{"mch_hud@mch_hud.main": {}}]}]}})
+
+
+# ---------------------------------------------------------------- manifests, texts, player
+def meta():
+    ids = {"bp": "6b0f6a52-3c55-4a9d-9a43-1f1f3f8f7a01", "bpd": "0c7f2f0e-51b1-4f5e-8b8f-3a2a5b6c7d02",
+           "bps": "b7f0c6de-8c0b-4d0f-9a1c-6e5d4c3b2a03", "rp": "f2a9d9b4-7e64-4c1b-8f6a-9b8a7c6d5e04",
+           "rpr": "3d4c5b6a-1f2e-4d3c-9b0a-8f7e6d5c4b05"}
+    head = lambda u: {"name": "pack.name", "description": "pack.description", "uuid": u, "version": VERSION, "min_engine_version": ENGINE}
+    m = {"authors": ["littleban0305"], "generated_with": {"minechallenger": ["0.1.0"]}}
+    out(BP / "manifest.json", {"format_version": 2, "header": head(ids["bp"]), "metadata": {**m, "product_type": "addon"},
+        "modules": [{"type": "data", "uuid": ids["bpd"], "version": VERSION},
+                    {"type": "script", "language": "javascript", "entry": "scripts/main.js", "uuid": ids["bps"], "version": VERSION}],
+        "dependencies": [{"uuid": ids["rp"], "version": VERSION},
+                         {"module_name": "@minecraft/server", "version": "2.12.0"},
+                         {"module_name": "@minecraft/server-ui", "version": "2.4.0"}]})
+    out(RP / "manifest.json", {"format_version": 2, "header": head(ids["rp"]), "metadata": {**m, "product_type": "addon"},
+        "modules": [{"type": "resources", "uuid": ids["rpr"], "version": VERSION}],
+        "dependencies": [{"uuid": ids["bp"], "version": VERSION}]})
+    texts = {"pack.name": "我的挑戰者 MineChallenger", "pack.description": "第一人稱 1v1 對戰：突擊步槍、滑鏟與斜坡跳"}
+    game = {"item.mch:assault_rifle": "突擊步槍", "hud.mch.assault_rifle": "突擊步槍", "item.mch:unused_ammo": "（內部使用）",
+            "tile.mch:tile.name": "場地方塊", "tile.mch:slope.name": "斜坡", "entity.mch:dummy.name": "練習靶"}
+    for pack, t in ((BP, texts), (RP, {**texts, **game})):
+        for lang in ("en_US", "zh_TW", "zh_CN"):
+            p = pack / f"texts/{lang}.lang"; p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text("".join(f"{k}={v}\n" for k, v in t.items()), encoding="utf-8")
+        out(pack / "texts/languages.json", ["en_US", "zh_TW", "zh_CN"])
+
+
+if __name__ == "__main__":
+    gun_texture(); rifle_geometry(); rifle_client(); blocks(); items(); hud_layout(); meta(); dummy(); hud_art()
+    print("generated")

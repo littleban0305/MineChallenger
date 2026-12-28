@@ -1,0 +1,1106 @@
+{
+  "namespace": "mch_hud",
+  "main": {
+    "type": "panel",
+    "size": [
+      "100%",
+      "100%"
+    ],
+    "layer": 20,
+    "controls": [
+      {
+        "content": {
+          "type": "panel",
+          "size": [
+            "100%",
+            "100%"
+          ],
+          "controls": [
+            {
+              "mch_data": {
+                "type": "panel",
+                "size": [
+                  0,
+                  0
+                ],
+                "property_bag": {
+                  "#mch": ""
+                },
+                "bindings": [
+                  {
+                    "binding_name": "#hud_title_text_string"
+                  },
+                  {
+                    "binding_name": "#hud_title_text_string",
+                    "binding_name_override": "#mch",
+                    "binding_condition": "visibility_changed"
+                  },
+                  {
+                    "binding_type": "view",
+                    "target_property_name": "#visible",
+                    "source_property_name": "(not (#hud_title_text_string = #mch) and not ((#hud_title_text_string - 'MCHUD:') = #hud_title_text_string))"
+                  }
+                ]
+              }
+            },
+            {
+              "health": {
+                "type": "panel",
+                "anchor_from": "bottom_left",
+                "anchor_to": "bottom_left",
+                "offset": [
+                  8,
+                  -8
+                ],
+                "size": [
+                  150,
+                  19
+                ],
+                "layer": 1,
+                "controls": [
+                  {
+                    "bar": {
+                      "type": "image",
+                      "anchor_from": "center",
+                      "anchor_to": "center",
+                      "offset": [
+                        0,
+                        0
+                      ],
+                      "size": [
+                        "100%",
+                        "100%"
+                      ],
+                      "layer": 1,
+                      "texture": "#texture",
+                      "controls": [
+                        {
+                          "mch_data": {
+                            "type": "panel",
+                            "size": [
+                              0,
+                              0
+                            ],
+                            "property_bag": {
+                              "#mch": ""
+                            },
+                            "bindings": [
+                              {
+                                "binding_name": "#hud_title_text_string"
+                              },
+                              {
+                                "binding_name": "#hud_title_text_string",
+                                "binding_name_override": "#mch",
+                                "binding_condition": "visibility_changed"
+                              },
+                              {
+                                "binding_type": "view",
+                                "target_property_name": "#visible",
+                                "source_property_name": "(not (#hud_title_text_string = #mch) and not ((#hud_title_text_string - 'MCHUD:') = #hud_title_text_string))"
+                              }
+                            ]
+                          }
+                        }
+                      ],
+                      "bindings": [
+                        {
+                          "binding_type": "view",
+                          "source_control_name": "mch_data",
+                          "source_property_name": "('textures/ui/mch/hp_' + (('%.10s' * #mch) - ('%.7s' * #mch)))",
+                          "target_property_name": "#texture"
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "num": {
+                      "type": "label",
+                      "anchor_from": "right_middle",
+                      "anchor_to": "right_middle",
+                      "offset": [
+                        -17,
+                        1
+                      ],
+                      "size": [
+                        40,
+                        10
+                      ],
+                      "layer": 2,
+                      "text": "#text",
+                      "text_alignment": "right",
+                      "color": [
+                        1,
+                        1,
+                        1
+                      ],
+                      "shadow": true,
+                      "font_scale_factor": 1.1,
+                      "font_type": "smooth",
+                      "controls": [
+                        {
+                          "mch_data": {
+                            "type": "panel",
+                            "size": [
+                              0,
+                              0
+                            ],
+                            "property_bag": {
+                              "#mch": ""
+                            },
+                            "bindings": [
+                              {
+                                "binding_name": "#hud_title_text_string"
+                              },
+                              {
+                                "binding_name": "#hud_title_text_string",
+                                "binding_name_override": "#mch",
+                                "binding_condition": "visibility_changed"
+                              },
+                              {
+                                "binding_type": "view",
+                                "target_property_name": "#visible",
+                                "source_property_name": "(not (#hud_title_text_string = #mch) and not ((#hud_title_text_string - 'MCHUD:') = #hud_title_text_string))"
+                              }
+                            ]
+                          }
+                        }
+                      ],
+                      "bindings": [
+                        {
+                          "binding_type": "view",
+                          "source_control_name": "mch_data",
+                          "source_property_name": "((('%.10s' * #mch) - ('%.7s' * #mch)) - '_')",
+                          "target_property_name": "#text"
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "hotbar": {
+                "type": "panel",
+                "anchor_from": "bottom_right",
+                "anchor_to": "bottom_right",
+                "offset": [
+                  -4,
+                  -4
+                ],
+                "size": [
+                  156,
+                  78
+                ],
+                "layer": 1,
+                "controls": [
+                  {
+                    "bg": {
+                      "type": "image",
+                      "anchor_from": "center",
+                      "anchor_to": "center",
+                      "offset": [
+                        0,
+                        0
+                      ],
+                      "size": [
+                        "100%",
+                        "100%"
+                      ],
+                      "layer": 1,
+                      "texture": "#texture",
+                      "controls": [
+                        {
+                          "mch_data": {
+                            "type": "panel",
+                            "size": [
+                              0,
+                              0
+                            ],
+                            "property_bag": {
+                              "#mch": ""
+                            },
+                            "bindings": [
+                              {
+                                "binding_name": "#hud_title_text_string"
+                              },
+                              {
+                                "binding_name": "#hud_title_text_string",
+                                "binding_name_override": "#mch",
+                                "binding_condition": "visibility_changed"
+                              },
+                              {
+                                "binding_type": "view",
+                                "target_property_name": "#visible",
+                                "source_property_name": "(not (#hud_title_text_string = #mch) and not ((#hud_title_text_string - 'MCHUD:') = #hud_title_text_string))"
+                              }
+                            ]
+                          }
+                        }
+                      ],
+                      "bindings": [
+                        {
+                          "binding_type": "view",
+                          "source_control_name": "mch_data",
+                          "source_property_name": "('textures/ui/mch/hotbar_' + (('%.20s' * #mch) - ('%.19s' * #mch)))",
+                          "target_property_name": "#texture"
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "name": {
+                      "type": "label",
+                      "anchor_from": "top_right",
+                      "anchor_to": "top_right",
+                      "offset": [
+                        -4,
+                        16
+                      ],
+                      "size": [
+                        "default",
+                        "default"
+                      ],
+                      "layer": 3,
+                      "text": "hud.mch.assault_rifle",
+                      "localize": true,
+                      "shadow": true,
+                      "font_scale_factor": 1.5,
+                      "color": [
+                        1,
+                        1,
+                        1
+                      ],
+                      "controls": [
+                        {
+                          "mch_data": {
+                            "type": "panel",
+                            "size": [
+                              0,
+                              0
+                            ],
+                            "property_bag": {
+                              "#mch": ""
+                            },
+                            "bindings": [
+                              {
+                                "binding_name": "#hud_title_text_string"
+                              },
+                              {
+                                "binding_name": "#hud_title_text_string",
+                                "binding_name_override": "#mch",
+                                "binding_condition": "visibility_changed"
+                              },
+                              {
+                                "binding_type": "view",
+                                "target_property_name": "#visible",
+                                "source_property_name": "(not (#hud_title_text_string = #mch) and not ((#hud_title_text_string - 'MCHUD:') = #hud_title_text_string))"
+                              }
+                            ]
+                          }
+                        }
+                      ],
+                      "bindings": [
+                        {
+                          "binding_type": "view",
+                          "source_control_name": "mch_data",
+                          "source_property_name": "((('%.27s' * #mch) - ('%.26s' * #mch)) = '1')",
+                          "target_property_name": "#visible"
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "mag": {
+                      "type": "label",
+                      "anchor_from": "bottom_right",
+                      "anchor_to": "bottom_right",
+                      "offset": [
+                        -121,
+                        -4
+                      ],
+                      "size": [
+                        24,
+                        14
+                      ],
+                      "layer": 3,
+                      "text": "#text",
+                      "text_alignment": "right",
+                      "color": [
+                        1,
+                        1,
+                        1
+                      ],
+                      "shadow": true,
+                      "font_scale_factor": 1.4,
+                      "font_type": "smooth",
+                      "controls": [
+                        {
+                          "mch_data": {
+                            "type": "panel",
+                            "size": [
+                              0,
+                              0
+                            ],
+                            "property_bag": {
+                              "#mch": ""
+                            },
+                            "bindings": [
+                              {
+                                "binding_name": "#hud_title_text_string"
+                              },
+                              {
+                                "binding_name": "#hud_title_text_string",
+                                "binding_name_override": "#mch",
+                                "binding_condition": "visibility_changed"
+                              },
+                              {
+                                "binding_type": "view",
+                                "target_property_name": "#visible",
+                                "source_property_name": "(not (#hud_title_text_string = #mch) and not ((#hud_title_text_string - 'MCHUD:') = #hud_title_text_string))"
+                              }
+                            ]
+                          }
+                        }
+                      ],
+                      "bindings": [
+                        {
+                          "binding_type": "view",
+                          "source_control_name": "mch_data",
+                          "source_property_name": "((('%.23s' * #mch) - ('%.20s' * #mch)) - '_')",
+                          "target_property_name": "#text"
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "res": {
+                      "type": "label",
+                      "anchor_from": "bottom_right",
+                      "anchor_to": "bottom_right",
+                      "offset": [
+                        -104,
+                        -5
+                      ],
+                      "size": [
+                        16,
+                        9
+                      ],
+                      "layer": 3,
+                      "text": "#text",
+                      "text_alignment": "right",
+                      "color": [
+                        1,
+                        1,
+                        1
+                      ],
+                      "shadow": true,
+                      "font_scale_factor": 0.85,
+                      "font_type": "smooth",
+                      "controls": [
+                        {
+                          "mch_data": {
+                            "type": "panel",
+                            "size": [
+                              0,
+                              0
+                            ],
+                            "property_bag": {
+                              "#mch": ""
+                            },
+                            "bindings": [
+                              {
+                                "binding_name": "#hud_title_text_string"
+                              },
+                              {
+                                "binding_name": "#hud_title_text_string",
+                                "binding_name_override": "#mch",
+                                "binding_condition": "visibility_changed"
+                              },
+                              {
+                                "binding_type": "view",
+                                "target_property_name": "#visible",
+                                "source_property_name": "(not (#hud_title_text_string = #mch) and not ((#hud_title_text_string - 'MCHUD:') = #hud_title_text_string))"
+                              }
+                            ]
+                          }
+                        }
+                      ],
+                      "bindings": [
+                        {
+                          "binding_type": "view",
+                          "source_control_name": "mch_data",
+                          "source_property_name": "((('%.26s' * #mch) - ('%.23s' * #mch)) - '_')",
+                          "target_property_name": "#text"
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "score": {
+                "type": "stack_panel",
+                "orientation": "horizontal",
+                "anchor_from": "top_middle",
+                "anchor_to": "top_middle",
+                "offset": [
+                  0,
+                  5
+                ],
+                "size": [
+                  "100%c",
+                  40
+                ],
+                "layer": 1,
+                "controls": [
+                  {
+                    "me": {
+                      "type": "panel",
+                      "size": [
+                        66,
+                        40
+                      ],
+                      "controls": [
+                        {
+                          "bg": {
+                            "type": "image",
+                            "anchor_from": "center",
+                            "anchor_to": "center",
+                            "offset": [
+                              0,
+                              0
+                            ],
+                            "size": [
+                              "100%",
+                              "100%"
+                            ],
+                            "layer": 1,
+                            "texture": "textures/ui/mch/card"
+                          }
+                        },
+                        {
+                          "bar": {
+                            "type": "image",
+                            "anchor_from": "top_left",
+                            "anchor_to": "top_left",
+                            "offset": [
+                              5,
+                              5
+                            ],
+                            "size": [
+                              32,
+                              6
+                            ],
+                            "layer": 2,
+                            "texture": "#texture",
+                            "controls": [
+                              {
+                                "mch_data": {
+                                  "type": "panel",
+                                  "size": [
+                                    0,
+                                    0
+                                  ],
+                                  "property_bag": {
+                                    "#mch": ""
+                                  },
+                                  "bindings": [
+                                    {
+                                      "binding_name": "#hud_title_text_string"
+                                    },
+                                    {
+                                      "binding_name": "#hud_title_text_string",
+                                      "binding_name_override": "#mch",
+                                      "binding_condition": "visibility_changed"
+                                    },
+                                    {
+                                      "binding_type": "view",
+                                      "target_property_name": "#visible",
+                                      "source_property_name": "(not (#hud_title_text_string = #mch) and not ((#hud_title_text_string - 'MCHUD:') = #hud_title_text_string))"
+                                    }
+                                  ]
+                                }
+                              }
+                            ],
+                            "bindings": [
+                              {
+                                "binding_type": "view",
+                                "source_control_name": "mch_data",
+                                "source_property_name": "('textures/ui/mch/mini_' + (('%.10s' * #mch) - ('%.7s' * #mch)))",
+                                "target_property_name": "#texture"
+                              }
+                            ]
+                          }
+                        },
+                        {
+                          "avatar": {
+                            "type": "image",
+                            "anchor_from": "bottom_left",
+                            "anchor_to": "bottom_left",
+                            "offset": [
+                              5,
+                              -5
+                            ],
+                            "size": [
+                              16,
+                              16
+                            ],
+                            "layer": 2,
+                            "texture": "#texture",
+                            "controls": [
+                              {
+                                "mch_data": {
+                                  "type": "panel",
+                                  "size": [
+                                    0,
+                                    0
+                                  ],
+                                  "property_bag": {
+                                    "#mch": ""
+                                  },
+                                  "bindings": [
+                                    {
+                                      "binding_name": "#hud_title_text_string"
+                                    },
+                                    {
+                                      "binding_name": "#hud_title_text_string",
+                                      "binding_name_override": "#mch",
+                                      "binding_condition": "visibility_changed"
+                                    },
+                                    {
+                                      "binding_type": "view",
+                                      "target_property_name": "#visible",
+                                      "source_property_name": "(not (#hud_title_text_string = #mch) and not ((#hud_title_text_string - 'MCHUD:') = #hud_title_text_string))"
+                                    }
+                                  ]
+                                }
+                              }
+                            ],
+                            "bindings": [
+                              {
+                                "binding_type": "view",
+                                "source_control_name": "mch_data",
+                                "source_property_name": "('textures/ui/mch/avatar_' + (('%.28s' * #mch) - ('%.27s' * #mch)))",
+                                "target_property_name": "#texture"
+                              }
+                            ]
+                          }
+                        },
+                        {
+                          "hp": {
+                            "type": "label",
+                            "anchor_from": "bottom_left",
+                            "anchor_to": "bottom_left",
+                            "offset": [
+                              22,
+                              -8
+                            ],
+                            "size": [
+                              20,
+                              9
+                            ],
+                            "layer": 2,
+                            "text": "#text",
+                            "text_alignment": "left",
+                            "color": [
+                              1,
+                              1,
+                              1
+                            ],
+                            "shadow": false,
+                            "font_scale_factor": 0.9,
+                            "font_type": "smooth",
+                            "controls": [
+                              {
+                                "mch_data": {
+                                  "type": "panel",
+                                  "size": [
+                                    0,
+                                    0
+                                  ],
+                                  "property_bag": {
+                                    "#mch": ""
+                                  },
+                                  "bindings": [
+                                    {
+                                      "binding_name": "#hud_title_text_string"
+                                    },
+                                    {
+                                      "binding_name": "#hud_title_text_string",
+                                      "binding_name_override": "#mch",
+                                      "binding_condition": "visibility_changed"
+                                    },
+                                    {
+                                      "binding_type": "view",
+                                      "target_property_name": "#visible",
+                                      "source_property_name": "(not (#hud_title_text_string = #mch) and not ((#hud_title_text_string - 'MCHUD:') = #hud_title_text_string))"
+                                    }
+                                  ]
+                                }
+                              }
+                            ],
+                            "bindings": [
+                              {
+                                "binding_type": "view",
+                                "source_control_name": "mch_data",
+                                "source_property_name": "((('%.10s' * #mch) - ('%.7s' * #mch)) - '_')",
+                                "target_property_name": "#text"
+                              }
+                            ]
+                          }
+                        },
+                        {
+                          "score": {
+                            "type": "label",
+                            "anchor_from": "right_middle",
+                            "anchor_to": "right_middle",
+                            "offset": [
+                              -3,
+                              0
+                            ],
+                            "size": [
+                              22,
+                              20
+                            ],
+                            "layer": 2,
+                            "text": "#text",
+                            "text_alignment": "center",
+                            "color": [
+                              1,
+                              1,
+                              1
+                            ],
+                            "shadow": false,
+                            "font_scale_factor": 2.2,
+                            "font_type": "smooth",
+                            "controls": [
+                              {
+                                "mch_data": {
+                                  "type": "panel",
+                                  "size": [
+                                    0,
+                                    0
+                                  ],
+                                  "property_bag": {
+                                    "#mch": ""
+                                  },
+                                  "bindings": [
+                                    {
+                                      "binding_name": "#hud_title_text_string"
+                                    },
+                                    {
+                                      "binding_name": "#hud_title_text_string",
+                                      "binding_name_override": "#mch",
+                                      "binding_condition": "visibility_changed"
+                                    },
+                                    {
+                                      "binding_type": "view",
+                                      "target_property_name": "#visible",
+                                      "source_property_name": "(not (#hud_title_text_string = #mch) and not ((#hud_title_text_string - 'MCHUD:') = #hud_title_text_string))"
+                                    }
+                                  ]
+                                }
+                              }
+                            ],
+                            "bindings": [
+                              {
+                                "binding_type": "view",
+                                "source_control_name": "mch_data",
+                                "source_property_name": "((('%.14s' * #mch) - ('%.13s' * #mch)) - '_')",
+                                "target_property_name": "#text"
+                              }
+                            ]
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "gap1": {
+                      "type": "panel",
+                      "size": [
+                        8,
+                        1
+                      ]
+                    }
+                  },
+                  {
+                    "timer": {
+                      "type": "panel",
+                      "size": [
+                        72,
+                        40
+                      ],
+                      "controls": [
+                        {
+                          "bg": {
+                            "type": "image",
+                            "anchor_from": "center",
+                            "anchor_to": "center",
+                            "offset": [
+                              0,
+                              0
+                            ],
+                            "size": [
+                              "100%",
+                              36
+                            ],
+                            "layer": 1,
+                            "texture": "textures/ui/mch/timer"
+                          }
+                        },
+                        {
+                          "time": {
+                            "type": "label",
+                            "anchor_from": "center",
+                            "anchor_to": "center",
+                            "offset": [
+                              11,
+                              1
+                            ],
+                            "size": [
+                              48,
+                              14
+                            ],
+                            "layer": 2,
+                            "text": "#text",
+                            "text_alignment": "center",
+                            "color": [
+                              1,
+                              1,
+                              1
+                            ],
+                            "shadow": false,
+                            "font_scale_factor": 1.6,
+                            "font_type": "smooth",
+                            "controls": [
+                              {
+                                "mch_data": {
+                                  "type": "panel",
+                                  "size": [
+                                    0,
+                                    0
+                                  ],
+                                  "property_bag": {
+                                    "#mch": ""
+                                  },
+                                  "bindings": [
+                                    {
+                                      "binding_name": "#hud_title_text_string"
+                                    },
+                                    {
+                                      "binding_name": "#hud_title_text_string",
+                                      "binding_name_override": "#mch",
+                                      "binding_condition": "visibility_changed"
+                                    },
+                                    {
+                                      "binding_type": "view",
+                                      "target_property_name": "#visible",
+                                      "source_property_name": "(not (#hud_title_text_string = #mch) and not ((#hud_title_text_string - 'MCHUD:') = #hud_title_text_string))"
+                                    }
+                                  ]
+                                }
+                              }
+                            ],
+                            "bindings": [
+                              {
+                                "binding_type": "view",
+                                "source_control_name": "mch_data",
+                                "source_property_name": "((('%.19s' * #mch) - ('%.15s' * #mch)) - '_')",
+                                "target_property_name": "#text"
+                              }
+                            ]
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "gap2": {
+                      "type": "panel",
+                      "size": [
+                        8,
+                        1
+                      ]
+                    }
+                  },
+                  {
+                    "enemy": {
+                      "type": "panel",
+                      "size": [
+                        66,
+                        40
+                      ],
+                      "controls": [
+                        {
+                          "bg": {
+                            "type": "image",
+                            "anchor_from": "center",
+                            "anchor_to": "center",
+                            "offset": [
+                              0,
+                              0
+                            ],
+                            "size": [
+                              "100%",
+                              "100%"
+                            ],
+                            "layer": 1,
+                            "texture": "textures/ui/mch/card"
+                          }
+                        },
+                        {
+                          "bar": {
+                            "type": "image",
+                            "anchor_from": "top_left",
+                            "anchor_to": "top_left",
+                            "offset": [
+                              5,
+                              5
+                            ],
+                            "size": [
+                              32,
+                              6
+                            ],
+                            "layer": 2,
+                            "texture": "#texture",
+                            "controls": [
+                              {
+                                "mch_data": {
+                                  "type": "panel",
+                                  "size": [
+                                    0,
+                                    0
+                                  ],
+                                  "property_bag": {
+                                    "#mch": ""
+                                  },
+                                  "bindings": [
+                                    {
+                                      "binding_name": "#hud_title_text_string"
+                                    },
+                                    {
+                                      "binding_name": "#hud_title_text_string",
+                                      "binding_name_override": "#mch",
+                                      "binding_condition": "visibility_changed"
+                                    },
+                                    {
+                                      "binding_type": "view",
+                                      "target_property_name": "#visible",
+                                      "source_property_name": "(not (#hud_title_text_string = #mch) and not ((#hud_title_text_string - 'MCHUD:') = #hud_title_text_string))"
+                                    }
+                                  ]
+                                }
+                              }
+                            ],
+                            "bindings": [
+                              {
+                                "binding_type": "view",
+                                "source_control_name": "mch_data",
+                                "source_property_name": "('textures/ui/mch/mini_' + (('%.13s' * #mch) - ('%.10s' * #mch)))",
+                                "target_property_name": "#texture"
+                              }
+                            ]
+                          }
+                        },
+                        {
+                          "avatar": {
+                            "type": "image",
+                            "anchor_from": "bottom_left",
+                            "anchor_to": "bottom_left",
+                            "offset": [
+                              5,
+                              -5
+                            ],
+                            "size": [
+                              16,
+                              16
+                            ],
+                            "layer": 2,
+                            "texture": "#texture",
+                            "controls": [
+                              {
+                                "mch_data": {
+                                  "type": "panel",
+                                  "size": [
+                                    0,
+                                    0
+                                  ],
+                                  "property_bag": {
+                                    "#mch": ""
+                                  },
+                                  "bindings": [
+                                    {
+                                      "binding_name": "#hud_title_text_string"
+                                    },
+                                    {
+                                      "binding_name": "#hud_title_text_string",
+                                      "binding_name_override": "#mch",
+                                      "binding_condition": "visibility_changed"
+                                    },
+                                    {
+                                      "binding_type": "view",
+                                      "target_property_name": "#visible",
+                                      "source_property_name": "(not (#hud_title_text_string = #mch) and not ((#hud_title_text_string - 'MCHUD:') = #hud_title_text_string))"
+                                    }
+                                  ]
+                                }
+                              }
+                            ],
+                            "bindings": [
+                              {
+                                "binding_type": "view",
+                                "source_control_name": "mch_data",
+                                "source_property_name": "('textures/ui/mch/avatar_' + (('%.29s' * #mch) - ('%.28s' * #mch)))",
+                                "target_property_name": "#texture"
+                              }
+                            ]
+                          }
+                        },
+                        {
+                          "hp": {
+                            "type": "label",
+                            "anchor_from": "bottom_left",
+                            "anchor_to": "bottom_left",
+                            "offset": [
+                              22,
+                              -8
+                            ],
+                            "size": [
+                              20,
+                              9
+                            ],
+                            "layer": 2,
+                            "text": "#text",
+                            "text_alignment": "left",
+                            "color": [
+                              1,
+                              1,
+                              1
+                            ],
+                            "shadow": false,
+                            "font_scale_factor": 0.9,
+                            "font_type": "smooth",
+                            "controls": [
+                              {
+                                "mch_data": {
+                                  "type": "panel",
+                                  "size": [
+                                    0,
+                                    0
+                                  ],
+                                  "property_bag": {
+                                    "#mch": ""
+                                  },
+                                  "bindings": [
+                                    {
+                                      "binding_name": "#hud_title_text_string"
+                                    },
+                                    {
+                                      "binding_name": "#hud_title_text_string",
+                                      "binding_name_override": "#mch",
+                                      "binding_condition": "visibility_changed"
+                                    },
+                                    {
+                                      "binding_type": "view",
+                                      "target_property_name": "#visible",
+                                      "source_property_name": "(not (#hud_title_text_string = #mch) and not ((#hud_title_text_string - 'MCHUD:') = #hud_title_text_string))"
+                                    }
+                                  ]
+                                }
+                              }
+                            ],
+                            "bindings": [
+                              {
+                                "binding_type": "view",
+                                "source_control_name": "mch_data",
+                                "source_property_name": "((('%.13s' * #mch) - ('%.10s' * #mch)) - '_')",
+                                "target_property_name": "#text"
+                              }
+                            ]
+                          }
+                        },
+                        {
+                          "score": {
+                            "type": "label",
+                            "anchor_from": "right_middle",
+                            "anchor_to": "right_middle",
+                            "offset": [
+                              -3,
+                              0
+                            ],
+                            "size": [
+                              22,
+                              20
+                            ],
+                            "layer": 2,
+                            "text": "#text",
+                            "text_alignment": "center",
+                            "color": [
+                              1,
+                              1,
+                              1
+                            ],
+                            "shadow": false,
+                            "font_scale_factor": 2.2,
+                            "font_type": "smooth",
+                            "controls": [
+                              {
+                                "mch_data": {
+                                  "type": "panel",
+                                  "size": [
+                                    0,
+                                    0
+                                  ],
+                                  "property_bag": {
+                                    "#mch": ""
+                                  },
+                                  "bindings": [
+                                    {
+                                      "binding_name": "#hud_title_text_string"
+                                    },
+                                    {
+                                      "binding_name": "#hud_title_text_string",
+                                      "binding_name_override": "#mch",
+                                      "binding_condition": "visibility_changed"
+                                    },
+                                    {
+                                      "binding_type": "view",
+                                      "target_property_name": "#visible",
+                                      "source_property_name": "(not (#hud_title_text_string = #mch) and not ((#hud_title_text_string - 'MCHUD:') = #hud_title_text_string))"
+                                    }
+                                  ]
+                                }
+                              }
+                            ],
+                            "bindings": [
+                              {
+                                "binding_type": "view",
+                                "source_control_name": "mch_data",
+                                "source_property_name": "((('%.15s' * #mch) - ('%.14s' * #mch)) - '_')",
+                                "target_property_name": "#text"
+                              }
+                            ]
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "bindings": [
+            {
+              "binding_type": "view",
+              "source_control_name": "mch_data",
+              "source_property_name": "((('%.7s' * #mch) - ('%.6s' * #mch)) = '1')",
+              "target_property_name": "#visible"
+            }
+          ]
+        }
+      }
+    ]
+  }
+}
